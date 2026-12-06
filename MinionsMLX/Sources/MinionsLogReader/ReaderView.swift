@@ -462,9 +462,10 @@ struct ToolCallsPage: View {
                     }
                 }
                 .padding(10)
-                .frame(minHeight: 160)
+                .frame(maxWidth: .infinity, minHeight: 160)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -748,6 +749,7 @@ struct ModelPage: View {
                             systemImage: "chart.xyaxis.line",
                             description: Text("The model's `generated` records feed these charts.")
                         )
+                        .frame(maxWidth: .infinity)
                     } else {
                         summary(points.map(\.g))
                         chart("Decode speed (tokens/s)") {
@@ -801,12 +803,15 @@ struct ModelPage: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }
-            .frame(minHeight: 260, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
             RecordsPage(category: .model)
-                .frame(minHeight: 160, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
         }
+        // A split view sizes to its content's ideal width; fill the page instead.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func summary(_ gens: [BundleIndex.Generation]) -> some View {

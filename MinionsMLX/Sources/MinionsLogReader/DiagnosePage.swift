@@ -1,6 +1,7 @@
 import AppKit
 import MinionsEngine
 import MinionsLogReaderCore
+import MinionsMLX
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -35,10 +36,17 @@ final class DiagnosisModel {
     var question = Diagnosis.defaultQuestion
     var steps: [Step] = []
     var notes = ""
+    /// The model's reasoning as it streams (the last ~24k characters), and its current turn.
+    var thinking = ""
+    var turn = 0
+    /// Expanded step rows, kept here so streaming updates don't collapse them.
+    var expanded: Set<UUID> = []
     var report = ""
     var error: String?
     var running = false
     private var job: Task<Void, Never>?
+    /// D-137: the MLX model loaded in this process, kept between diagnoses (one at a time).
+    private var local: (folder: String, model: MLXChatModel)?
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.selectedKey) {
@@ -54,7 +62,9 @@ final class DiagnosisModel {
         refreshing = true
         let installed = DiagnosisModels.installed(in: DiagnosisModels.modelsRoot())
         let found = await DiagnosisModels.discover(extra: addresses)
-        choices = installed.engines + installed.gguf + found
+        choices = installed.mlx + installed.engines + found
+        // First run: the team's best installed model (Qwen4, then Inkling 2). Never replaces a choice.
+        if selected == nil { selected = installed.mlx.first }
         // Keep the user's choice listed even when its server is off; never switch silently.
         if let selected, !choices.contains(selected) { choices.append(selected) }
         refreshing = false
@@ -120,6 +130,9 @@ final class DiagnosisModel {
         guard let picked = selected, !running else { return }
         steps = []
         notes = ""
+        thinking = ""
+        turn = 0
+        expanded = []
         report = ""
         error = nil
         running = true
@@ -128,21 +141,14 @@ final class DiagnosisModel {
             ? Diagnosis.defaultQuestion : question
         job = Task {
             do {
-                var choice = picked
-                if choice.ggufFile != nil {
-                    // D-131: serve the GGUF with MLX-Minions' bundled llama-server (loopback only).
-                    steps.append(
-                        Step(
-                            title: "Loading \(choice.model)",
-                            detail: "llama-server, 127.0.0.1",
-                            symbol: "cpu"
-                        )
-                    )
-                    choice = try await LlamaServerLauncher.shared.serve(choice)
+                let choice = picked
+                let model: any ChatModel
+                if let folder = choice.mlxFolder {
+                    model = try await loadLocal(folder, name: choice.model)
                 } else {
-                    await LlamaServerLauncher.shared.stop()
+                    await unloadLocal()
+                    model = try choice.chatModel()
                 }
-                let model = try choice.chatModel()
                 for try await event in Diagnosis.run(
                     model: model,
                     modelID: choice.model,
@@ -163,10 +169,31 @@ final class DiagnosisModel {
 
     func stop() { job?.cancel() }
 
+    /// Loads (or reuses) the MLX model in this process; another MLX model is unloaded first.
+    private func loadLocal(_ folder: String, name: String) async throws -> MLXChatModel {
+        if let local, local.folder == folder { return local.model }
+        await unloadLocal()
+        steps.append(Step(title: "Loading \(name)", detail: "MLX, in this app", symbol: "cpu"))
+        let model = MLXChatModel(directory: URL(fileURLWithPath: folder, isDirectory: true))
+        try await model.load()
+        local = (folder, model)
+        return model
+    }
+
+    private func unloadLocal() async {
+        guard let local else { return }
+        self.local = nil
+        await local.model.unload()
+    }
+
     private func handle(_ event: Diagnosis.Event) {
         switch event {
-        case .step: break
-        case .reasoning: break
+        case .step(let n):
+            turn = n
+            if !thinking.isEmpty { thinking += "\n\n" }
+        case .reasoning(let t):
+            thinking += t
+            if thinking.count > 30_000 { thinking = String(thinking.suffix(24_000)) }
         case .text(let t): notes += t
         case .notesEnded:
             let text = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,6 +221,10 @@ final class DiagnosisModel {
         }
     }
 
+    func toggle(_ step: Step) {
+        if expanded.contains(step.id) { expanded.remove(step.id) } else { expanded.insert(step.id) }
+    }
+
     func copyReport() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report, forType: .string)
@@ -218,15 +249,18 @@ struct DiagnosisModelPill: View {
     var body: some View {
         Menu {
             let engines = diagnosis.choices.filter { $0.source.hasPrefix("External engine") }
-            let gguf = diagnosis.choices.filter { $0.ggufFile != nil }
+            let mlx = diagnosis.choices.filter { $0.mlxFolder != nil }
             let servers = diagnosis.choices.filter {
-                !$0.source.hasPrefix("External engine") && $0.ggufFile == nil
+                !$0.source.hasPrefix("External engine") && $0.mlxFolder == nil
             }
+            if !mlx.isEmpty { section("MLX-Minions Models (Run in This App)", mlx) }
             if !engines.isEmpty { section("MLX-Minions External Engines", engines) }
-            if !gguf.isEmpty { section("MLX-Minions GGUF Models (llama-server)", gguf) }
             if !servers.isEmpty { section("Running on This Mac or Network", servers) }
             if diagnosis.choices.isEmpty {
-                Text("No models found. Start LM Studio, Ollama, oMLX or llama-server, or add an address.")
+                Text(
+                    "No models found. Download Qwen4 or Inkling 2 in MLX-Minions\u{2019} Setup, "
+                        + "start a local server, or add an address."
+                )
             }
             Divider()
             Button("Refresh") { Task { await diagnosis.refresh() } }
@@ -348,21 +382,39 @@ struct DiagnosePage: View {
             .padding(16)
             Divider()
             HSplitView {
-                List(diagnosis.steps) { step in
-                    DisclosureGroup {
-                        Text(step.detail).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                    } label: {
-                        Label(step.title, systemImage: step.symbol).lineLimit(1)
+                VSplitView {
+                    List(diagnosis.steps) { step in
+                        DisclosureGroup(
+                            isExpanded: Binding(
+                                get: { diagnosis.expanded.contains(step.id) },
+                                set: { _ in diagnosis.toggle(step) }
+                            )
+                        ) {
+                            Text(step.detail)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } label: {
+                            // The whole row toggles, not just the triangle.
+                            Label(step.title, systemImage: step.symbol)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
+                                .onTapGesture { diagnosis.toggle(step) }
+                        }
                     }
-                }
-                .overlay {
-                    if diagnosis.steps.isEmpty {
-                        ContentUnavailableView(
-                            "No Steps Yet",
-                            systemImage: "list.bullet",
-                            description: Text("Each search and read the model makes is listed here.")
-                        )
+                    .overlay {
+                        if diagnosis.steps.isEmpty {
+                            ContentUnavailableView(
+                                "No Steps Yet",
+                                systemImage: "list.bullet",
+                                description: Text("Each search and read the model makes is listed here.")
+                            )
+                        }
                     }
+                    .frame(minHeight: 160)
+                    ThinkingPane()
+                        .frame(minHeight: 120, idealHeight: 220)
                 }
                 .frame(minWidth: 240, idealWidth: 320)
                 VStack(spacing: 0) {
@@ -375,9 +427,9 @@ struct DiagnosePage: View {
                                     description: Text("Choose a model and click Diagnose.")
                                 )
                             } else {
-                                Text(markdown(diagnosis.report.isEmpty ? diagnosis.notes : diagnosis.report))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                MarkdownReport(
+                                    text: diagnosis.report.isEmpty ? diagnosis.notes : diagnosis.report
+                                )
                             }
                         }
                         .padding(16)
@@ -423,7 +475,98 @@ struct DiagnosePage: View {
             : "Source is commit \(library.commit ?? "unknown"); the \(what) is \(sha). Line numbers may differ: Source ▸ Use Source Folder… with a checkout at \(sha) is better."
     }
 
-    private func markdown(_ text: String) -> AttributedString {
+}
+
+/// The model's reasoning and working notes as they stream, so a long diagnosis shows progress.
+struct ThinkingPane: View {
+    @Environment(DiagnosisModel.self) private var diagnosis
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Label("Thinking", systemImage: "brain").font(.subheadline.weight(.semibold))
+                if diagnosis.turn > 0 {
+                    Text("step \(diagnosis.turn)").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if diagnosis.running { ProgressView().controlSize(.mini) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(live.isEmpty ? placeholder : live)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .onChange(of: live) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        }
+    }
+
+    /// The latest ~4,000 characters, from a line start: a very tall Text doesn't render.
+    private var live: String {
+        let notes = diagnosis.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = notes.isEmpty ? diagnosis.thinking : diagnosis.thinking + "\n\n" + notes
+        guard all.count > 4_000 else { return all }
+        let tail = all.suffix(4_000)
+        let start = tail.firstIndex(of: "\n").map { tail.index(after: $0) } ?? tail.startIndex
+        return "\u{2026}\n" + tail[start...]
+    }
+
+    private var placeholder: String {
+        diagnosis.running
+            ? "Waiting for the model\u{2026}" : "The model\u{2019}s reasoning streams here while it works."
+    }
+}
+
+/// The report rendered as Markdown: headings, paragraphs, list items and code blocks
+/// (`ReportMarkdown`), with inline styling from `AttributedString(markdown:)`.
+struct MarkdownReport: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(ReportMarkdown.blocks(text).enumerated()), id: \.offset) { _, block in
+                view(block)
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func view(_ block: ReportMarkdown.Block) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            Text(inline(text))
+                .font(level <= 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
+                .padding(.top, level <= 2 ? 6 : 2)
+        case .paragraph(let text):
+            Text(inline(text)).fixedSize(horizontal: false, vertical: true)
+        case .bullet(let marker, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(marker).foregroundStyle(.secondary)
+                Text(inline(text)).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, 8)
+        case .code(_, let text):
+            ScrollView(.horizontal) {
+                Text(text)
+                    .font(.system(.callout, design: .monospaced))
+                    .fixedSize()
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
+        }
+    }
+
+    private func inline(_ text: String) -> AttributedString {
         (try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)

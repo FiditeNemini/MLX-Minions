@@ -1412,3 +1412,32 @@
   (`RecommendedModels`). The read token is in the Keychain and goes to huggingface.co only
   (`HubAuthorization`; stripped on cross-host redirects). Licences per the user: Qwen
   Apache-2.0, Ornith MIT; Inkling as upstream. Ornith is a VLM too (user).
+- **D-137** (2026-12-06, user: "given the tighter integration with qwen4, I'd suggest we use that
+  model or Inkling 2 instead of the gguf engine… that decision was made before you did all the
+  qwen4 work"; chose "Build it now" over a `minions-mlx serve` server): **the Log Reader runs MLX
+  models in process.** Supersedes D-131 (GGUF via llama-server) and D-121/D-128's "reader stays
+  MLX-free" for the app only: the `MinionsLogReader` executable moved to MinionsMLX and loads the
+  choice with `MLXChatModel` (the agents' path, so Qwen4's native support, the template fix and
+  tool calls come with it); `MinionsLogReaderCore` stays in the root package, MLX-free and tested,
+  and only finds MLX folders (config.json + safetensors) ranked Qwen4, Inkling 2, then the rest.
+  64k context; one model loaded at a time, kept between diagnoses. Endpoints (external engines,
+  local servers, added addresses) stay; GGUF and `LlamaServerLauncher` are gone. Cost: the reader
+  carries the MLX runtime (bigger app).
+- **D-138** (2026-12-06, Claude, from the user's Log Reader run: "Unsupported model type:
+  inkling2_loop"): **Inkling 2 runs text-only.** mlx-swift-lm registers `inkling2`/`inkling2_loop`
+  in MLXVLM only, so every text (non-image) load failed: in the reader and in the app's agents
+  (0.1.7 included; the earlier Inkling check used images). `MLXChatModel` now falls back to the
+  MLXVLM loader on `unsupportedModelType` and marks the load as a vision load. Its template also
+  passes `tojson(sort_keys=…, separators=…)`, which swift-jinja rejects; `ChatTemplateCompat`
+  drops those two arguments (key order and spacing only, so tool-call JSON in the prompt is
+  spaced, not compact).
+- **D-139** (2026-12-07, user: "a first cut of suggested configurations for models for different
+  purposes … temperature, top p … maximum tokens"): **suggested profiles per model family and kind
+  of work** (`RecommendedProfiles`, MinionsCore). Offered, never applied: Settings ▸ Models shows
+  them under the kind-of-work picker and **Use Suggested** fills the editor (saving stays the
+  user's; no silent change to how a model runs). Qwen4/Qwen3.5: 1.0/0.95/k20 thinking for general
+  and research, 0.6 for code, non-thinking 0.7/0.8/k20 for writing (Qwen4 generation_config,
+  vLLM recipe; coding from Qwen3.5/3.6 cards). Inkling 2 (only temperature 1.0 published) and
+  Ornith (none) are labelled starting points. Maximum tokens: code 16K, research/writing 12K
+  (4B/9B 8K), capped at half the context limit, because profile `maxTokens` isn't clamped to the
+  window in `AgentLoop`. Not modelled: Qwen's presence penalty 1.5 (no field yet).

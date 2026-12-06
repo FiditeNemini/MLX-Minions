@@ -87,7 +87,7 @@ actor ModelSlot {
     /// our kept prompt caches, so they are not reused while it is loaded this way).
     private var loadedVision = false
     /// The load in progress, shared by every caller that arrives during it (D-037).
-    private var loading: Task<ModelContainer, Error>?
+    private var loading: Task<(ModelContainer, Bool), Error>?
     /// Up to `gate.limit` generations at once on this model (D-037; mlx-swift-lm holds the model
     /// exclusively only for prefill, and mlx-swift serialises GPU evaluation). A slot is held until
     /// its generation task has stopped, not just until the stream ends.
@@ -146,24 +146,33 @@ actor ModelSlot {
             // rt-006 (D-076): a model with a vision tower MLXVLM knows loads through MLXVLM so it
             // can see images; its text output is the same as the text-only load (check-vision
             // --compare-text, 26 Nov, 4B and 9B).
-            let container =
-                vision
-                ? try await VLMModelFactory.shared.loadContainer(
-                    from: directory,
-                    using: CompatTokenizerLoader()
-                )
-                : try await LLMModelFactory.shared.loadContainer(
-                    from: directory,
-                    using: CompatTokenizerLoader()
-                )
+            // D-138: a model only MLXVLM knows (Inkling 2, `inkling2_loop`) has no text-only
+            // loader; it loads through MLXVLM even for text, and then counts as a vision load.
+            if !vision {
+                do {
+                    let container = try await LLMModelFactory.shared.loadContainer(
+                        from: directory,
+                        using: CompatTokenizerLoader()
+                    )
+                    let seconds = Date().timeIntervalSince(started)
+                    log.info("model loaded in \(seconds, format: .fixed(precision: 1))s")
+                    return (container, false)
+                } catch ModelFactoryError.unsupportedModelType(let type) {
+                    log.info("\(type, privacy: .public) has no text-only loader; loading it through MLXVLM")
+                }
+            }
+            let container = try await VLMModelFactory.shared.loadContainer(
+                from: directory,
+                using: CompatTokenizerLoader()
+            )
             log.info("model loaded in \(Date().timeIntervalSince(started), format: .fixed(precision: 1))s")
-            return container
+            return (container, true)
         }
         loading = task
         defer { loading = nil }
-        let container = try await task.value
+        let (container, viaVLM) = try await task.value
         loaded = container
-        loadedVision = vision
+        loadedVision = viaVLM
         return container
     }
 

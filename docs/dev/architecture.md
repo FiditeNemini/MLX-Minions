@@ -333,7 +333,8 @@ warnings; `BundleAudit` decodes `audit.jsonl` and re-checks it with `AuditChain.
 `MinionsLogReader` is the SwiftUI app: drop a zip on the window or Dock icon, File ▸ Open (⌘O),
 ⌘F search, ⇧⌘E Export Redacted Copy; pages listed in D-121, each record has Copy as JSON, and a
 PII hit or tool call jumps to its record in the Timeline with its `corr` chain highlighted.
-`Scripts/run-reader.sh [bundle.zip]` builds it (release) into `.build/Minions Log Reader.app`
+`Scripts/run-reader.sh [bundle.zip]` builds it (release, in MinionsMLX, with the MLX resource
+bundles) into `.build/Minions Log Reader.app`
 (bundle `dev.minions.logreader`, declares `com.willdee.minions.debugbundle` and zip as a viewer).
 The Model page charts `BundleIndex.generations` (one per `model`/`generated` record) with Swift
 Charts: decode and prompt tokens/s, prompt and completion tokens, and seconds per generation,
@@ -353,15 +354,20 @@ model's context. `SourceLibrary` serves only its own regular text files (no link
 `run-reader.sh` copies the tracked Sources, Tests, MinionsMLX Sources/Tests, docs/dev, Scripts,
 sandbox, api and manifests into `Contents/Resources/Source` with `SOURCE_COMMIT` (~5 MB); Source ▸
 Use Source Folder… points at a checkout instead (best at the bundle's commit). Models
-(`DiagnosisModels`): external engines from the shared models folder and OpenAI-style servers
-found at LM Studio's, Ollama's, llama-server's and oMLX's usual ports or an added address, all
-through `EndpointAddress` (this Mac or the local network only). MLX and GGUF models run only
-inside MLX-Minions: the reader stays MLX-free. **GGUF models (D-131)** in the models folder are
-offered too: `LlamaServerLauncher` starts the llama-server that ships inside MLX-Minions
-(`/Applications/MLX-Minions.app/Contents/MacOS/llama-server`, or `MINIONS_LLAMA_SERVER`) on
-127.0.0.1 at a random port 18100–18899 with the first shard (never mmproj), waits for `/health`
-(15 min at most), reuses it for the same model, and stops it on another choice or quit. MLX
-models are not listed (no `minions-mlx serve` yet). Live check: `MINIONS_DIAGNOSE_BUNDLE=…
+(`DiagnosisModels`, D-137): **MLX models in the shared models folder run in the reader itself**
+(a folder with `config.json` and safetensors), ranked Qwen4 (`qwen4_moe`), Inkling 2, then the
+rest; the first is chosen when nothing is. The app target is built in MinionsMLX and loads the
+choice with `MLXChatModel` (the agents' path: tool calls, the chat-template fix, Qwen4 natively),
+64k context, kept loaded between diagnoses and unloaded when another model is picked;
+`DiagnosisModelChoice.mlxFolder` marks them and the core stays MLX-free and tested. Also offered:
+external engines from the shared models folder and OpenAI-style servers found at LM Studio's,
+Ollama's, llama-server's and oMLX's usual ports or an added address, all through
+`EndpointAddress` (this Mac or the local network only). GGUF models are no longer offered (D-131's
+llama-server launcher is gone). The Diagnose page lists steps (whole rows toggle; expansion is
+kept in `DiagnosisModel.expanded` so streaming doesn't collapse rows), a **Thinking** pane with
+the streamed reasoning and notes (the last ~4,000 characters: one very tall `Text` doesn't
+render) and the report rendered as Markdown (`ReportMarkdown` blocks: headings, paragraphs, list
+items, fenced code, tolerant of an unclosed fence while streaming). Live check: `MINIONS_DIAGNOSE_BUNDLE=…
 MINIONS_DIAGNOSE_MODEL=… swift test --filter liveDiagnosis`.
 
 **Release builds: Feedback evidence (D-130).** A release build records no telemetry, so the

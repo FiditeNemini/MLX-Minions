@@ -179,6 +179,27 @@ struct ModelsSettingsTab: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("settings.models.inUse")
+            // D-139: a suggested starting point per kind of work; filling the editor saves nothing.
+            if let rec = RecommendedProfiles.recommendation(
+                for: id,
+                type: taskType,
+                contextLimit: model.contextLimits[id]
+            ) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Suggested for \(rec.family): \(ProfileDraft.summary(rec.settings)). \(rec.source)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Use Suggested") {
+                        draft = ProfileDraft(rec.settings)
+                        draft.note = "Suggested \(taskType.title) settings for \(rec.family)"
+                    }
+                    .help("Fills the editor with these settings; Save as New Version keeps them")
+                    .accessibilityIdentifier("settings.models.useSuggested")
+                }
+                .tweakable("settings.models.suggested")
+            }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
                     field("Temperature", $draft.temperature, "0.6")

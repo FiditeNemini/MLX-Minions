@@ -11,6 +11,27 @@ public enum ChatTemplateCompat {
     /// `call` used as a variable in a `{% %}` or `{{ }}` tag becomes `call_`. Text, comments,
     /// strings, attributes (`x.call`) and `{% call %}` blocks are left alone.
     public static func fixed(_ template: String) -> String? {
+        let dropped = droppingTojsonArguments(template)
+        guard let renamed = renamingCall(dropped ?? template) else { return dropped }
+        return renamed
+    }
+
+    /// D-138: swift-jinja's `tojson` accepts only `indent` and `ensure_ascii`; Inkling 2's template
+    /// passes `sort_keys` and `separators` (key order and spacing only), so those calls become a
+    /// plain `tojson`.
+    static func droppingTojsonArguments(_ template: String) -> String? {
+        let quoted = #"(?:"[^"]*"|'[^']*')"#
+        let argument =
+            #"(?:sort_keys\s*=\s*(?:true|false|True|False)|separators\s*=\s*\(\s*"#
+            + quoted + #"\s*,\s*"# + quoted + #"\s*\))"#
+        let pattern = #"tojson\(\s*"# + argument + #"(?:\s*,\s*"# + argument + #")*\s*\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(template.startIndex..., in: template)
+        guard regex.firstMatch(in: template, range: range) != nil else { return nil }
+        return regex.stringByReplacingMatches(in: template, range: range, withTemplate: "tojson")
+    }
+
+    static func renamingCall(_ template: String) -> String? {
         let chars = Array(template)
         var out = ""
         out.reserveCapacity(chars.count + 16)

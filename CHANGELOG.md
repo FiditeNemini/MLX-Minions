@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.8 — 2026-12-07 (Inkling 2 text fix, Log Reader on MLX, suggested model settings)
+
+- **Settings ▸ Models: suggested settings per kind of work.** For Qwen4, Qwen3.5, Inkling 2
+  and Ornith, the profile editor suggests temperature, top-p, top-k, Thinking and maximum tokens
+  for General, Code, Research and Writing (Qwen: cooler for code, Thinking off for writing).
+  **Use Suggested** fills the editor; saving a version is still up to you.
+- **Fix: Inkling 2 failed to start without an image** ("Unsupported model type: inkling2_loop").
+  Agents and the Log Reader can now use Inkling 2 for text, with tools.
+- **Log Reader: diagnose with Qwen4 or Inkling 2, in the reader itself.** The model picker lists
+  the MLX models in MLX-Minions' models folder (Qwen4 first, then Inkling 2) and runs the one you
+  choose inside the reader, the way agents run it; no server to start. Local and network servers
+  are still offered; GGUF models no longer are.
+- **Log Reader: Diagnose is easier to follow.** A Thinking pane streams the model's reasoning so
+  you can see it working; clicking anywhere on a step expands it (and it stays expanded); the
+  report shows as formatted Markdown (headings, lists, code and diffs). The Model and Tool calls
+  pages fill the window.
+
 ## 0.1.7 — 2026-12-06 (Qwen4 with images, Inkling images, team model downloads)
 
 - **Setup: download the team's models.** A Team models list offers Qwen4 35B-A3B, Inkling 2

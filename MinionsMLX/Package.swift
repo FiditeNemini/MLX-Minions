@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "MinionsWeb", targets: ["MinionsWeb"]),
         .executable(name: "minions-mlx", targets: ["MinionsMLXCLI"]),
         .executable(name: "MinionsApp", targets: ["MinionsApp"]),
+        .executable(name: "MinionsLogReader", targets: ["MinionsLogReader"]),
     ],
     dependencies: [
         .package(name: "Minions", path: ".."),
@@ -120,6 +121,17 @@ let package = Package(
                 .product(name: "Tweakbench", package: "Tweakbench"),
             ],
             swiftSettings: swift6 + telemetrySettings
+        ),
+        // Minions Log Reader (D-121, D-137): the MLX-free reader core plus in-process MLX models.
+        .executableTarget(
+            name: "MinionsLogReader",
+            dependencies: [
+                "MinionsMLX",
+                .product(name: "MinionsCore", package: "Minions"),
+                .product(name: "MinionsEngine", package: "Minions"),
+                .product(name: "MinionsLogReaderCore", package: "Minions"),
+            ],
+            swiftSettings: swift6
         ),
         // NOTE: no test target for GPU code — the SwiftPM test runner can't load mlx-swift's
         // metallib. MLX numerics are verified by running minions-mlx (smoke, parity, bench).

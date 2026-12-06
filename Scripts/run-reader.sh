@@ -4,8 +4,9 @@
 #   Scripts/run-reader.sh                 # release build, then launch
 #   Scripts/run-reader.sh bundle.zip      # …and open that bundle
 #   Scripts/run-reader.sh --no-build [zip]
-# The reader is MLX-free (root package); its only network use is the diagnosing model the user
-# picks, on this Mac or the local network (D-128). It unzips with /usr/bin/ditto (D-117), so it
+# The reader runs MLX models in process (D-137: built in MinionsMLX; its core stays MLX-free in
+# the root package); its only network use is a diagnosing server the user picks, on this Mac or
+# the local network (D-128). It unzips with /usr/bin/ditto (D-117), so it
 # isn't app-sandboxed. The app carries a snapshot of the tracked source, tests, scripts and
 # developer docs (Contents/Resources/Source, with SOURCE_COMMIT) for that model to read.
 set -euo pipefail
@@ -16,11 +17,17 @@ if [[ "${1:-}" == "--no-build" ]]; then
   shift
 else
   echo "building Minions Log Reader (release)"
-  swift build -c release --product MinionsLogReader
+  (cd MinionsMLX && swift build -c release --product MinionsLogReader)
 fi
 APP="$ROOT/.build/$NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$ROOT/.build/release/MinionsLogReader" "$APP/Contents/MacOS/MinionsLogReader"
+cp "$ROOT/MinionsMLX/.build/release/MinionsLogReader" "$APP/Contents/MacOS/MinionsLogReader"
+# SwiftPM resource bundles, above all mlx-swift_Cmlx.bundle (the Metal kernels): MLX looks next
+# to the executable, Bundle.main lookups use Contents/Resources (as in run-app.sh).
+for b in "$ROOT"/MinionsMLX/.build/release/*.bundle; do
+  rsync -a --delete "$b" "$APP/Contents/MacOS/"
+  rsync -a --delete "$b" "$APP/Contents/Resources/"
+done
 [[ -f "$ROOT/branding/Minions.icns" ]] || "$ROOT/Scripts/make-icons.sh"
 cp "$ROOT/branding/Minions.icns" "$APP/Contents/Resources/Reader.icns"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -77,6 +84,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 SIGN="${MINIONS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development/{print $2; exit}')}"
 SIGN="${SIGN:--}"
+for b in "$APP"/Contents/MacOS/*.bundle "$APP"/Contents/Resources/*.bundle; do
+  codesign --force --sign "$SIGN" "$b" 2>/dev/null
+done
 codesign --force --sign "$SIGN" --identifier "$BUNDLE_ID" "$APP" 2>/dev/null
 if [[ $# -gt 0 ]]; then open -a "$APP" "$1"; else open "$APP"; fi
 echo "launched $APP"

@@ -35,6 +35,21 @@ import Testing
         #expect(ChatTemplateCompat.fixed(template) == nil)
     }
 
+    @Test func dropsTojsonArgumentsSwiftJinjaRejects() {
+        // D-138: Inkling 2's template; swift-jinja's tojson takes only indent and ensure_ascii.
+        let template = """
+            {{ (tc.arguments | tojson(separators=(",", ":"))) }}\
+            {{ x | tojson(sort_keys=true, separators=(',', ':')) ~ ',"args":' }}{{ y | tojson(indent=2) }}
+            """
+        #expect(
+            ChatTemplateCompat.fixed(template)
+                == """
+                {{ (tc.arguments | tojson) }}\
+                {{ x | tojson ~ ',"args":' }}{{ y | tojson(indent=2) }}
+                """
+        )
+    }
+
     @Test func noChangeGivesNil() {
         #expect(ChatTemplateCompat.fixed("{% for m in messages %}{{ m.content }}{% endfor %}") == nil)
     }

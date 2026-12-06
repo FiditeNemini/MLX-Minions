@@ -167,6 +167,16 @@ extension HelpCorpus {
             as the newest. A task records the version it starts with. A kind of work without its own
             profile uses the General one.
 
+            #### Which settings suit each kind of work?
+
+            For the team's models (Qwen4, Qwen3.5, Inkling 2, Ornith) the editor shows **Suggested**
+            settings for the kind of work you picked, with where the numbers come from. **Use Suggested**
+            fills the editor; nothing changes until you **Save as New Version**. For Qwen models, Code runs
+            cooler (temperature 0.6) than General and Research (1.0, top-p 0.95, top-k 20), and Writing turns
+            Thinking off (0.7, top-p 0.8), since prose gains little from it. Code and Research also allow
+            longer answers, at most half the model's context limit. Inkling 2 and Ornith publish few or no
+            settings, so theirs are starting points: the Tuner can improve them.
+
             **Maximum tokens** is how much the model may write in one turn, its thinking included. Left
             blank, it is 8,192, or a quarter of the model's context limit if that is smaller. When a
             thinking model spends the whole turn thinking without an answer, the task doesn't fail at once:

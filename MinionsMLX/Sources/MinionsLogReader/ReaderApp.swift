@@ -50,7 +50,6 @@ final class ReaderDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { ReaderModel.shared.close() }
-        LlamaServerLauncher.shared.stopNow()
     }
 }
 

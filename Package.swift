@@ -27,7 +27,7 @@ let package = Package(
         .library(name: "MinionsDiagnosticsFormat", targets: ["MinionsDiagnosticsFormat"]),
         .library(name: "MinionsTelemetry", targets: ["MinionsTelemetry"]),
         .executable(name: "minions", targets: ["MinionsCLI"]),
-        .executable(name: "MinionsLogReader", targets: ["MinionsLogReader"]),
+        .library(name: "MinionsLogReaderCore", targets: ["MinionsLogReaderCore"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -55,7 +55,7 @@ let package = Package(
         // depends on the engine: a bundle is read as data only.
         .target(name: "MinionsLogReaderCore", dependencies: ["MinionsDiagnosticsFormat", "MinionsCore", "MinionsEngine"], swiftSettings: swift6),
         .testTarget(name: "MinionsLogReaderCoreTests", dependencies: ["MinionsLogReaderCore", "MinionsCore", "MinionsDiagnosticsFormat", "MinionsEngine"], swiftSettings: swift6),
-        .executableTarget(name: "MinionsLogReader", dependencies: ["MinionsLogReaderCore", "MinionsEngine"], swiftSettings: swift6),
+        // The reader app itself is in MinionsMLX (D-137: it runs MLX models in process).
 
         // tel-recorder (D-116): `DebugTelemetry.record`, always compiled and empty in normal
         // builds; the recorder and its JSONL ring buffer exist only in a telemetry build.

@@ -229,7 +229,7 @@ actor ScriptedModel: ChatModel {
 }
 
 extension LogReaderCoreTests {
-    @Test func theModelsFolderGivesEnginesAndNamesTheInAppOnlyModels() throws {
+    @Test func theModelsFolderGivesEnginesAndMLXModelsQwen4First() throws {
         let root = fm.temporaryDirectory.appendingPathComponent("models-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }
         let engine = root.appendingPathComponent("lab-box")
@@ -241,24 +241,31 @@ extension LogReaderCoreTests {
             contextWindow: 65_536
         )
         .encoded().write(to: engine.appendingPathComponent(ExternalEngineSpec.fileName))
-        try fm.createDirectory(
-            at: root.appendingPathComponent("Ornith-9B-MLX"),
-            withIntermediateDirectories: true
-        )
+        // D-137: MLX models run in the reader itself; Qwen4 first, then Inkling 2, then the rest.
+        for (folder, type) in [
+            ("Ornith-9B-MLX", "qwen3_5"), ("Inkling-2-Mini", "inkling2"), ("Qwen4-35B-A3B", "qwen4_moe"),
+        ] {
+            let dir = root.appendingPathComponent(folder)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(#"{"model_type": "\#(type)"}"#.utf8).write(to: dir.appendingPathComponent("config.json"))
+            try Data().write(to: dir.appendingPathComponent("model.safetensors"))
+        }
         let gguf = root.appendingPathComponent("Big-GGUF")
         try fm.createDirectory(at: gguf, withIntermediateDirectories: true)
-        for name in ["mmproj-big.gguf", "big-00002-of-00002.gguf", "big-00001-of-00002.gguf"] {
-            try Data().write(to: gguf.appendingPathComponent(name))
-        }
+        try Data().write(to: gguf.appendingPathComponent("big.gguf"))
+        try fm.createDirectory(
+            at: root.appendingPathComponent("Half-Downloaded"),
+            withIntermediateDirectories: true
+        )
         let found = DiagnosisModels.installed(in: root)
         #expect(found.engines.map(\.model) == ["qwen-coder"])
         #expect(found.engines.first?.endpoint.absoluteString == "http://192.168.1.20:8000/v1")
         #expect(found.engines.first?.contextWindow == 65_536)
-        // D-131: GGUF models are offered (first shard, never mmproj); MLX models are left out.
-        #expect(found.gguf.map(\.model) == ["Big-GGUF"])
-        #expect(found.gguf.first?.ggufFile?.hasSuffix("big-00001-of-00002.gguf") == true)
-        let args = LlamaServerLauncher.arguments(file: "/m.gguf", port: 18_123, alias: "m", context: 4096)
-        #expect(args.contains("127.0.0.1") && !args.contains("0.0.0.0"))
+        // GGUF folders and folders without weights aren't offered.
+        #expect(found.mlx.map(\.model) == ["Qwen4-35B-A3B", "Inkling-2-Mini", "Ornith-9B-MLX"])
+        #expect(found.mlx.allSatisfy { $0.mlxFolder != nil && $0.source == "MLX in this app" })
+        #expect(found.mlx.first?.mlxFolder?.hasSuffix("/Qwen4-35B-A3B") == true)
+        #expect(throws: DiagnosisModelChoice.NeedsLocalModel.self) { _ = try found.mlx[0].chatModel() }
         #expect(DiagnosisModels.isEmbedding("text-embedding-nomic") && !DiagnosisModels.isEmbedding("qwen3"))
         #expect(throws: Never.self) { _ = try found.engines[0].chatModel() }
     }
