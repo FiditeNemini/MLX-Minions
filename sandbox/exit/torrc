@@ -1,0 +1,27 @@
+# MLX-Minions exit: Tor client for .onion only (D-053). A SOCKS5 upstream for the app's egress
+# proxy; client only (no relay, exit or onion service). Provenance: Minions'
+# infrastructure/tor/torrc (2026-10-06), unchanged except the DataDirectory comment.
+SocksPort 0.0.0.0:9050 IsolateDestAddr IsolateDestPort ExtendedErrors
+SocksPolicy accept 10.0.0.0/8
+SocksPolicy accept 172.16.0.0/12
+SocksPolicy accept 192.168.0.0/16
+SocksPolicy reject *
+
+ClientOnly 1
+ExitRelay 0
+ExitPolicy reject *:*
+ORPort 0
+DirPort 0
+DNSPort 0
+TransPort 0
+NATDPort 0
+ControlPort 0
+
+ClientRejectInternalAddresses 1
+AllowNonRFC953Hostnames 0
+
+# State lives on the container's /tmp tmpfs and goes with it.
+DataDirectory /tmp/tor
+AvoidDiskWrites 1
+Log notice stderr
+SafeLogging 1

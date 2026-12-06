@@ -1,0 +1,179 @@
+# XcodeGen spec for the bundled, signable Minions app.
+#   brew install xcodegen && Scripts/build-app.sh        # or: xcodegen generate && open Minions.xcodeproj
+#
+# The app sources live in the MinionsMLX package (the composition root that links MLX and injects
+# the MLX backend); this project compiles them into a real .app with the branding asset catalog and the
+# `minions-mlx` CLI embedded. Day-to-day dev can still use Scripts/run-app.sh (a SwiftPM build in a
+# minimal bundle). Minions.xcodeproj is generated — not committed.
+
+name: Minions
+options:
+  bundleIdPrefix: com.willdee.minions
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+
+packages:
+  Minions:
+    path: .
+  MinionsMLX:
+    path: MinionsMLX
+  # Debug-only live layout tweaking (sibling checkout); compiled out of Release (no DEBUG).
+  Tweakbench:
+    path: ../Tweakbench
+  swift-argument-parser:
+    url: https://github.com/apple/swift-argument-parser
+    from: 1.5.0
+
+targets:
+  MinionsApp-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: MinionsMLX/Sources/MinionsApp
+      - path: branding/Assets.xcassets
+      # The standard About panel shows Credits.rtf from the app's Resources.
+      - path: branding/Credits.rtf
+        buildPhase: resources
+    dependencies:
+      - package: Minions
+        product: MinionsCore
+      - package: Minions
+        product: MinionsEngine
+      - package: Minions
+        product: MinionsPresentation
+      - package: MinionsMLX
+        product: MinionsMLX
+      - package: MinionsMLX
+        product: MinionsContainer
+      - package: MinionsMLX
+        product: MinionsWeb
+      - package: Minions
+        product: MinionsStore
+      - package: Minions
+        product: MinionsTelemetry
+      - package: Tweakbench
+        product: Tweakbench
+      # minions-mlx (serve, ask, bench, smoke) ships inside the app (Contents/MacOS),
+      # signed with it, and finds MLX's metallib in the app's Resources like the app does.
+      - target: minions-mlx
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+    # llama-engine (D-039): llama-server (Scripts/build-llama-server.sh) beside the app's
+    # executable, signed with the app's identity and the hardened runtime before the app is.
+    postBuildScripts:
+      - name: Embed llama-server
+        inputFiles:
+          - $(PROJECT_DIR)/build.noindex/llama/llama-server
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/llama-server
+        script: |
+          SRC="$PROJECT_DIR/build.noindex/llama/llama-server"
+          DEST="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/llama-server"
+          if [ ! -x "$SRC" ]; then
+            echo "warning: llama-server isn't built (Scripts/build-llama-server.sh); GGUF models won't run"
+            exit 0
+          fi
+          cp "$SRC" "$DEST"
+          codesign --force --options runtime $OTHER_CODE_SIGN_FLAGS --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$DEST"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.willdee.minions
+        PRODUCT_NAME: MLX-Minions
+        INFOPLIST_KEY_CFBundleDisplayName: MLX-Minions
+        GENERATE_INFOPLIST_FILE: "YES"
+        # D-130: adds MinionsGitCommit (release.sh passes MINIONS_GIT_COMMIT) to the generated plist.
+        INFOPLIST_FILE: branding/Info.plist
+        MINIONS_GIT_COMMIT: ""
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        ENABLE_HARDENED_RUNTIME: "YES"
+        DEVELOPMENT_TEAM: G75BVAD78C
+        # MLX is Apple-silicon only.
+        ARCHS: arm64
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Will Dee"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+      # Debug stays ad-hoc so day-to-day builds need no certificate; Release signs with Developer ID
+      # for notarised distribution.
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "-"
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Developer ID Application"
+          OTHER_CODE_SIGN_FLAGS: "--timestamp"
+
+  # p6-xcuitests: the app from its first screen on throwaway folders (Scripts/ui-tests.sh).
+  MinionsAppUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: MinionsApp-macOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.willdee.minions.uitests
+        TEST_TARGET_NAME: MinionsApp-macOS
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "6.0"
+        ARCHS: arm64
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  minions-mlx:
+    type: tool
+    platform: macOS
+    sources:
+      - path: MinionsMLX/Sources/MinionsMLXCLI
+    dependencies:
+      - package: swift-argument-parser
+        product: ArgumentParser
+      - package: Minions
+        product: MinionsCore
+      - package: Minions
+        product: MinionsEngine
+      - package: MinionsMLX
+        product: MinionsMLX
+      - package: MinionsMLX
+        product: MinionsContainer
+      - package: MinionsMLX
+        product: MinionsWeb
+      - package: Minions
+        product: MinionsStore
+      - package: Minions
+        product: MinionsPresentation
+    settings:
+      base:
+        PRODUCT_NAME: minions-mlx
+        PRODUCT_BUNDLE_IDENTIFIER: com.willdee.minions.minions-mlx
+        SWIFT_VERSION: "6.0"
+        ENABLE_HARDENED_RUNTIME: "YES"
+        DEVELOPMENT_TEAM: G75BVAD78C
+        ARCHS: arm64
+        SKIP_INSTALL: "YES"
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "-"
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Developer ID Application"
+          OTHER_CODE_SIGN_FLAGS: "--timestamp"
+
+schemes:
+  MinionsApp-macOS:
+    build:
+      targets:
+        MinionsApp-macOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MinionsAppUITests

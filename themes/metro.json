@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "metro",
+  "name": "Metro",
+  "blurb": "Pure white or near-black with sharp corners and a single green. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "standard",
+    "body": "standard"
+  },
+  "cornerRadius": 2,
+  "light": {
+    "canvas": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "stroke": "#D9D9D9",
+    "well": "#F2F2F2",
+    "text": "#060606",
+    "accent": "#277159",
+    "glowA": "#2771591A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#121212",
+    "surface": "#1B1B1B",
+    "stroke": "#2E2E2E",
+    "well": "#0A0A0A",
+    "text": "#FDFDFD",
+    "accent": "#3C9379",
+    "glowA": "#3C937929",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}

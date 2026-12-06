@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "graphite",
+  "name": "Graphite",
+  "blurb": "Neutral greys and a calm blue: quiet, high contrast. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "standard",
+    "body": "standard"
+  },
+  "cornerRadius": 10,
+  "light": {
+    "canvas": "#F2F2F4",
+    "surface": "#FFFFFF",
+    "stroke": "#D6D6DB",
+    "well": "#E6E6EA",
+    "text": "#1A1A1E",
+    "accent": "#2F5FB3",
+    "glowA": "#2F5FB31A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#16171A",
+    "surface": "#1A1C1F",
+    "stroke": "#30333A",
+    "well": "#0E0F11",
+    "text": "#EDEEF2",
+    "accent": "#4A81ED",
+    "glowA": "#4A81ED29",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}

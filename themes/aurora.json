@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "aurora",
+  "name": "Aurora",
+  "blurb": "Deep night indigo lit by teal and violet — glass cards, rounded type.",
+  "appearance": "dark",
+  "fonts": {
+    "heading": "rounded",
+    "body": "rounded"
+  },
+  "cornerRadius": 14,
+  "dark": {
+    "canvas": "#070A17",
+    "surface": "#10142A",
+    "stroke": "#E6EAFF1F",
+    "well": "#04060F",
+    "text": "#E6EAFF",
+    "accent": "#8271EF",
+    "glowA": "#17C3B252",
+    "glowB": "#6D5AF04D",
+    "grain": 0,
+    "glassCards": true
+  }
+}

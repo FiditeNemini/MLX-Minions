@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "control",
+  "name": "Control",
+  "blurb": "Cool slate and teal for long sessions at the desk. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "monospaced",
+    "body": "standard"
+  },
+  "cornerRadius": 6,
+  "light": {
+    "canvas": "#F3F5F8",
+    "surface": "#FFFFFF",
+    "stroke": "#DCE2E9",
+    "well": "#E8ECF1",
+    "text": "#131B24",
+    "accent": "#257360",
+    "glowA": "#2573601A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#0B1017",
+    "surface": "#111821",
+    "stroke": "#1B2430",
+    "well": "#070B10",
+    "text": "#EBEFF4",
+    "accent": "#2F9579",
+    "glowA": "#2F957929",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "gallery",
+  "name": "Gallery",
+  "blurb": "Warm paper and white cards, like a gallery wall — vermilion ink accent.",
+  "appearance": "light",
+  "fonts": {
+    "heading": "serif",
+    "body": "standard"
+  },
+  "cornerRadius": 4,
+  "light": {
+    "canvas": "#F3EFE7",
+    "surface": "#FFFFFF",
+    "stroke": "#1C1A171A",
+    "well": "#E7E1D6",
+    "text": "#1C1A17",
+    "accent": "#B4432A",
+    "glowA": "#FFFFFFB3",
+    "glowB": "#E9DFCD99",
+    "grain": 0.025,
+    "glassCards": false
+  }
+}

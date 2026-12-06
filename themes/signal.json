@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "signal",
+  "name": "Signal",
+  "blurb": "Crisp blue-grey with a clear teal signal colour. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "rounded",
+    "body": "rounded"
+  },
+  "cornerRadius": 10,
+  "light": {
+    "canvas": "#EDF1F5",
+    "surface": "#FFFFFF",
+    "stroke": "#CFD8E2",
+    "well": "#E1E7EE",
+    "text": "#121A24",
+    "accent": "#256F66",
+    "glowA": "#256F661A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#080C12",
+    "surface": "#0F1620",
+    "stroke": "#16202C",
+    "well": "#05080C",
+    "text": "#E2EAF2",
+    "accent": "#2B9488",
+    "glowA": "#2B948829",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "darkroom",
+  "name": "Darkroom",
+  "blurb": "Warm charcoal under a safelight glow, with a touch of film grain.",
+  "appearance": "dark",
+  "fonts": {
+    "heading": "serif",
+    "body": "standard"
+  },
+  "cornerRadius": 6,
+  "dark": {
+    "canvas": "#12100E",
+    "surface": "#1D1A17",
+    "stroke": "#EFE7DC14",
+    "well": "#0B0A09",
+    "text": "#EFE7DC",
+    "accent": "#E3581C",
+    "glowA": "#E3581C24",
+    "glowB": "#8A5A2B1A",
+    "grain": 0.05,
+    "glassCards": false
+  }
+}

@@ -1,0 +1,7 @@
+default: docker.io/fiditenemininet/mlx-minions-toolchain@sha256:c1d5663f6fb1f2d828fbe74c48bd5a011e9cc93f6866ade99f4d8b350c782a9d
+image: mlx-minions-toolchain:local (docker.io/library/mlx-minions-toolchain:local)
+digest: sha256:c1d5663f6fb1f2d828fbe74c48bd5a011e9cc93f6866ade99f4d8b350c782a9d
+built: 2026-11-22 with container build 1.7.1 (--no-cache: Alpine 3.24 main now ships libssl3/libcrypto3 3.5.9-r1)
+published: docker.io/fiditenemininet/mlx-minions-toolchain:2026-11-22 (public, pushed 2026-11-22 at the user's request, same digest; checked by an anonymous HEAD of the manifest)
+scan: trivy 0.76.2, 2026-11-22 (fresh DB), 0 vulnerabilities
+previous: sha256:10798e418b9769521af9c0479d92410d8e12047fc9b466b6e9d6d241963aa989 (:2026-11-14) — 10 findings with the 22 Nov DB: OpenSSL 3.5.9-r0 (CVE-2026-107496, -95691, -95692 medium; -88822, -88823 low), fixed in 3.5.9-r1

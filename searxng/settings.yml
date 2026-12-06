@@ -1,0 +1,25 @@
+# MLX-Minions SearXNG settings (D-033). Upstream defaults, with the JSON API on and the
+# public-instance features off: the only client is the MLX-Minions app on this Mac.
+use_default_settings: true
+
+general:
+  instance_name: "MLX-Minions search"
+  enable_metrics: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+
+server:
+  # Set by the app through SEARXNG_SECRET on every start; this placeholder makes SearXNG refuse
+  # to start if the variable is ever missing.
+  secret_key: "ultrasecretkey"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+ui:
+  static_use_hash: true

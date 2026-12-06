@@ -1,0 +1,40 @@
+#!/bin/sh
+# MLX-Minions exit supervisor (D-053). MINIONS_EXIT_MODE:
+#   tor      Tor only (onion sites)
+#   vpn      WireGuard only (wireproxy SOCKS5 on :1080)
+#   vpn,tor  both; Tor connects directly
+#   vpn+tor  both; Tor connects through the VPN (Tor over VPN)
+# WireGuard settings come from the environment (see minions-wireproxy-entry), never the image.
+# If any client exits, the other is stopped and the container ends: nothing keeps running half.
+set -eu
+mode="${MINIONS_EXIT_MODE:-tor}"
+case "$mode" in tor|vpn|vpn,tor|vpn+tor) ;; *) echo "minions-exit: unknown mode $mode" >&2; exit 64;; esac
+pids=""
+stop() { for p in $pids; do kill "$p" 2>/dev/null || true; done; }
+trap 'stop; exit 0' TERM INT
+if [ "$mode" != tor ]; then
+  /usr/local/bin/minions-wireproxy-entry &
+  pids="$pids $!"
+fi
+if [ "$mode" != vpn ]; then
+  umask 077
+  mkdir -p /tmp/tor
+  # A fresh, writable copy (cp would keep the read-only mode and the append below would fail).
+  cat /etc/tor/torrc > /tmp/torrc
+  [ "$mode" = "vpn+tor" ] && echo "Socks5Proxy 127.0.0.1:1080" >> /tmp/torrc
+  # Tor never sees the WireGuard secrets.
+  env -u MINIONS_WG_CONFIG_B64 -u PIA_USER -u PIA_PASS \
+    /usr/bin/tor -f /tmp/torrc --defaults-torrc /dev/null &
+  pids="$pids $!"
+fi
+echo "minions-exit: mode $mode" >&2
+while :; do
+  for p in $pids; do
+    if ! kill -0 "$p" 2>/dev/null; then
+      echo "minions-exit: a client stopped; stopping the exit" >&2
+      stop
+      exit 1
+    fi
+  done
+  sleep 2
+done

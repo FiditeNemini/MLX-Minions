@@ -1,0 +1,16 @@
+MLX-Minions
+Copyright 2026 FiditeNemini
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+NOTE ON MODEL WEIGHTS
+
+The Apache-2.0 license covers the MLX-Minions source code only. It does not cover
+any model weights. The models MLX-Minions runs (Qwen4, Qwen3.5, Ornith, Inkling
+and others) are distributed by their authors under their own licenses, are
+downloaded by the user, and are never bundled with or committed to this
+repository.
+
+Third-party code adapted in this product (for example the Qwen4 model code
+adapted from mlx-swift-lm, MIT) and the licenses of the models it runs are
+listed in NOTES.md and docs/dev/recommended-models.md.

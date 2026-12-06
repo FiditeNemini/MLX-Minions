@@ -1,0 +1,6 @@
+image: mlx-minions-exit:local (docker.io/library/mlx-minions-exit:local)
+digest: sha256:d2962c4dbf45adc87b2c8fc8f4139c4fdd3ff0ccb06bbeb7e04758bf98e6bea4
+built: 2026-11-23 by Scripts/build-exit-image.sh (Go 1.27.4 toolchain; wireproxy a4c5269 with x/crypto 0.58.1-0.20261009181718-2f1f834330b2, x/net 0.62.0; minions-pia-wg (PIA adapter, stdlib only, from Minions b0afa9d); Tor from Alpine 3.24; OpenSSL 3.5.9-r1)
+scan: trivy 0.76.2, 2026-11-23: 0 vulnerabilities (Alpine layer, wireproxy, minions-wireproxy-entry, minions-pia-wg)
+earlier builds the same day: sha256:23e789da… (vpn+tor supervisor bug: read-only torrc copy), sha256:a371b6ee… (no PIA adapter); Go 1.27.2 (CVE-2026-111943 high, CVE-2026-97054 medium), x/crypto 0.58.0 (GO-2026-5932), base OpenSSL 3.5.9-r0 (5 CVEs): all fixed
+published: 2026-11-23 as docker.io/fiditenemininet/mlx-minions-exit:2026-11-23 (user approved); the app pins it by digest and pulls it when missing

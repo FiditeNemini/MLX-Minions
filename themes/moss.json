@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "moss",
+  "name": "Moss",
+  "blurb": "Fresh greens on soft paper, like the Minions app. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "serif",
+    "body": "standard"
+  },
+  "cornerRadius": 8,
+  "light": {
+    "canvas": "#F6F7F2",
+    "surface": "#FFFFFF",
+    "stroke": "#E4E7DF",
+    "well": "#ECEFE6",
+    "text": "#26332A",
+    "accent": "#527347",
+    "glowA": "#5273471A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#111813",
+    "surface": "#161D18",
+    "stroke": "#29362C",
+    "well": "#0C110D",
+    "text": "#EAF0E2",
+    "accent": "#67904F",
+    "glowA": "#67904F29",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}

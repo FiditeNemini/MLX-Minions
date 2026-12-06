@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "ivory",
+  "name": "Ivory",
+  "blurb": "Warm ivory paper and deep green ink, with serif headings. Follows light and dark.",
+  "appearance": "system",
+  "fonts": {
+    "heading": "serif",
+    "body": "serif"
+  },
+  "cornerRadius": 6,
+  "light": {
+    "canvas": "#F6F3EC",
+    "surface": "#FFFDF8",
+    "stroke": "#E4DDCF",
+    "well": "#ECE7DC",
+    "text": "#171716",
+    "accent": "#2F715B",
+    "glowA": "#2F715B1A",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  },
+  "dark": {
+    "canvas": "#181714",
+    "surface": "#1C1C17",
+    "stroke": "#33302A",
+    "well": "#100F0D",
+    "text": "#F8F6F1",
+    "accent": "#3C9471",
+    "glowA": "#3C947129",
+    "glowB": "#00000000",
+    "grain": 0,
+    "glassCards": false
+  }
+}
