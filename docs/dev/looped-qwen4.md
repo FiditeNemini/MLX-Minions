@@ -39,7 +39,61 @@ and coding gains are the ones that matter for our agents.
 - **Grant and safety:** it's an extra weights file from a third party (MIT). It's safetensors,
   not pickle, so we'd pin it by hash like the team models (`RecommendedModels`).
 
-## Suggested path (not started)
+## Experiment (D-140, branch `feat/looped-qwen4`)
+
+Built: `Qwen4Loop.swift` (adapter), loop in `Qwen4VL.swift`'s forward, `minions-mlx check-loop
+--model <Qwen4> --loop models/loops/Looped-Qwen4-35B-A3B/mlx/default_t3 --text <file>`.
+
+First run (7 Dec, Debug CLI, Qwen4-35B-A3B 8-bit, 666 tokens of docs/user/index.md, greedy):
+
+| | NLL | decode | Fibonacci answer |
+|---|---:|---:|---|
+| T=1 | 2.05883 | 10.9 tok/s | correct |
+| T=3 | 2.05827 (−0.00055) | 5.5 tok/s | correct, slightly tidier |
+
+So the port runs and stays coherent, and the loss moves the right way, but by a tenth of the card's
+held-out gain (our text is Markdown docs; their validation set is reasoning/code). Speed halves,
+more than the 1.8× layer count suggests. Debug numbers; the Release library path runs 44.6 tok/s.
+Release run (8 Dec, Release CLI, same model, prompt and settings; text: all of
+`docs/user/index.md`, 18,523 tokens rather than the Debug run's 666, so the two NLLs can't be compared):
+
+| | NLL | decode | Fibonacci answer |
+|---|---:|---:|---|
+| T=1 | 1.62126 | 44.3 tok/s | correct |
+| T=3 | 1.61969 (−0.00157) | 23.2 tok/s | correct, `n <= 1 { return n }` |
+
+Release T=1 matches the library text path (44.6 tok/s), so our forward costs nothing extra at T=1.
+T=3 is 1.91× slower, close to the 1.8× the layer count predicts: the core loop isn't
+memory-bound enough to come cheap. The NLL gain is still about a fifth of the card's held-out figure.
+### Two passes (8 Dec, Release)
+
+`mlx/default_t2` (sha256 29ad0883…, the Hub's LFS hash), same check, the guide then 18,843 tokens:
+
+| | NLL | decode | Fibonacci answer |
+|---|---:|---:|---|
+| T=1 | 1.62506 | 41.3 tok/s | correct |
+| T=2 | 1.62503 (−0.00003) | 28.8 tok/s | correct, shorter (75 tokens) |
+
+1.43× slower, as the layer count predicts (1.4×); the NLL barely moves.
+
+### Code bench (8 Dec, Release)
+
+`minions-mlx bench --suite code --repeats 3 --loop <default_t3> --loop-passes 1|3`, temperature
+0.6 (the suggested coding setting), both runs on our own Qwen4 forward, with real sandbox tasks:
+
+| | passed | hold-out | median wall | decode | turns (median / max tokens) |
+|---|---:|---:|---:|---:|---|
+| T=1 | 12/12 | 3/3 | 10.3 s | 42.6 tok/s | 44 turns, 51 / 271 |
+| T=3 | 12/12 | 3/3 | 19.0 s | 23.0 tok/s | 42 turns, 55 / 249 |
+
+Both depths pass every case, so our code suite is too easy to show the card's LiveCodeBench gain.
+The only measured difference is cost: tasks take about 1.8× as long. **Reading:** no reason to put
+the loop in front of agents now. Telling it apart needs harder cases (multi-file fixes, failing
+tests to iterate on, LCB-style problems), or the card's own suites run here.
+
+Not yet: harder code cases; a numerical check against the Python reference (no reference run).
+
+## Suggested path
 
 1. **Spike (about a day of GPU and CPU):** load `mlx/default_t3` into a fork of `Qwen4VL`'s text
    forward and check NLL parity against the card's `nll_t3` and against T = 1 =

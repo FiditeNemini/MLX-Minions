@@ -22,6 +22,7 @@ public final class MLXChatModel: ChatModel {
         directory: URL,
         gate: SingleFlight = SingleFlight(),
         promptCacheBytes: Int = 0,
+        depthLoop: @escaping @Sendable () -> DepthLoop.Choice? = { nil },
         beforeLoad: (@Sendable () async throws -> Void)? = nil
     ) {
         self.directory = directory
@@ -29,6 +30,7 @@ public final class MLXChatModel: ChatModel {
             directory: directory,
             gate: gate,
             promptCache: PromptCacheStore(budget: promptCacheBytes),
+            depthLoop: depthLoop,
             beforeLoad: beforeLoad
         )
     }
@@ -55,6 +57,13 @@ public final class MLXChatModel: ChatModel {
     public func isLoaded() async -> Bool { await slot.isLoaded }
 
     public var modelName: String { directory.lastPathComponent }
+
+    /// D-140 (experimental, bench only): load Qwen4 through our own forward (MLXVLM) and run its
+    /// core layers `passes` times with the recurrent-depth sidecar in `folder` (1: stock, but on the
+    /// same forward, for a fair baseline). Call before the first load.
+    public func useDepthLoop(folder: URL, passes: Int) async {
+        await slot.setDepthLoop(DepthLoop.Choice(folder: folder, passes: passes))
+    }
 
     /// Loads the weights now instead of on the first request (for `smoke`, `ask` and app launch).
     public func load() async throws {
@@ -93,6 +102,11 @@ actor ModelSlot {
     /// its generation task has stopped, not just until the stream ends.
     let gate: SingleFlight
     let beforeLoad: (@Sendable () async throws -> Void)?
+    /// D-140/D-141: the recurrent-depth loop to apply, read each time the weights load (so a
+    /// change in Settings applies at the next load). Set, the model loads through MLXVLM.
+    private var depthLoop: @Sendable () -> DepthLoop.Choice?
+    /// The loop the loaded weights run with (nil: stock).
+    private(set) var loadedDepth: DepthLoop.Choice?
     /// D-068: prompt caches kept between turns on this model.
     nonisolated let promptCache: PromptCacheStore
 
@@ -100,20 +114,28 @@ actor ModelSlot {
         directory: URL,
         gate: SingleFlight,
         promptCache: PromptCacheStore,
+        depthLoop: @escaping @Sendable () -> DepthLoop.Choice?,
         beforeLoad: (@Sendable () async throws -> Void)?
     ) {
         self.directory = directory
         self.gate = gate
         self.promptCache = promptCache
+        self.depthLoop = depthLoop
         self.beforeLoad = beforeLoad
     }
 
     var isLoaded: Bool { loaded != nil }
 
+    /// Bench: a fixed loop, whatever Settings say.
+    func setDepthLoop(_ choice: DepthLoop.Choice) {
+        depthLoop = { choice }
+    }
+
     func unload() {
         guard loaded != nil, loading == nil else { return }
         loaded = nil
         loadedVision = false
+        loadedDepth = nil
         promptCache.clear()
         // The container's arrays go with it; hand the freed buffers back to the system.
         MLX.GPU.clearCache()
@@ -121,7 +143,8 @@ actor ModelSlot {
     }
 
     /// The model, loaded text-only (fast, prompt caches reused) unless `vision` is asked for:
-    /// then it is (re)loaded through MLXVLM and stays so until unloaded.
+    /// then it is (re)loaded through MLXVLM and stays so until unloaded. A depth loop (D-141) is
+    /// read only when the weights load, and also needs MLXVLM (our Qwen4 forward).
     func container(vision: Bool = false) async throws -> ModelContainer {
         if let loaded, !vision || loadedVision { return loaded }
         if let loading { _ = try? await loading.value }
@@ -138,6 +161,7 @@ actor ModelSlot {
         }
         let directory = directory
         let beforeLoad = beforeLoad
+        let depth = depthLoop()
         let task = Task {
             try await beforeLoad?()
             await ModelTypes.register()
@@ -148,7 +172,7 @@ actor ModelSlot {
             // --compare-text, 26 Nov, 4B and 9B).
             // D-138: a model only MLXVLM knows (Inkling 2, `inkling2_loop`) has no text-only
             // loader; it loads through MLXVLM even for text, and then counts as a vision load.
-            if !vision {
+            if !vision && depth == nil {
                 do {
                     let container = try await LLMModelFactory.shared.loadContainer(
                         from: directory,
@@ -165,6 +189,9 @@ actor ModelSlot {
                 from: directory,
                 using: CompatTokenizerLoader()
             )
+            if let depth {
+                try await Self.applyDepthLoop(depth, to: container, model: directory)
+            }
             log.info("model loaded in \(Date().timeIntervalSince(started), format: .fixed(precision: 1))s")
             return (container, true)
         }
@@ -173,7 +200,33 @@ actor ModelSlot {
         let (container, viaVLM) = try await task.value
         loaded = container
         loadedVision = viaVLM
+        loadedDepth = depth
         return container
+    }
+
+    private static func applyDepthLoop(
+        _ loop: DepthLoop.Choice,
+        to container: ModelContainer,
+        model directory: URL
+    ) async throws {
+        try await container.perform { context in
+            guard let model = context.model as? Qwen4VLModel else {
+                throw Qwen4LoopAdapter.LoadError(
+                    "\(directory.lastPathComponent) isn't a Qwen4 (qwen4_moe) model"
+                )
+            }
+            let shape = model.loopShape
+            let adapter = try Qwen4LoopAdapter(
+                folder: loop.folder,
+                hcCount: shape.hcCount,
+                hiddenSize: shape.hiddenSize,
+                layerCount: shape.layers
+            )
+            try model.setLoop(loop.passes > 1 ? adapter : nil, passes: loop.passes)
+        }
+        log.info(
+            "depth loop: \(loop.passes, privacy: .public) pass(es) from \(loop.folder.lastPathComponent, privacy: .public)"
+        )
     }
 
     func run(_ request: GenerationRequest, emit: @Sendable (GenerationEvent) -> Void) async throws {

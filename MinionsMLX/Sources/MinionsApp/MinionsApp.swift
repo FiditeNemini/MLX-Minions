@@ -237,6 +237,17 @@ final class AppModel {
         }
     }
     static let contextLimitsKey = "models.contextLimits"
+    /// D-141 (experimental): depth loop per model id, 2 or 3 passes; absent is off (the default).
+    var depthLoops: [String: Int] = DepthLoop.sanitized(
+        (UserDefaults.standard.dictionary(forKey: AppModel.depthLoopsKey) as? [String: Int]) ?? [:]
+    )
+    {
+        didSet {
+            UserDefaults.standard.set(depthLoops, forKey: Self.depthLoopsKey)
+            mlx.library.setDepthLoops(depthLoops)
+        }
+    }
+    static let depthLoopsKey = "models.depthLoops"
 
     /// D-081, D-083: what a model's tasks may use: the user's limit up to the model's window, else
     /// 32K. nil (the default model) resolves to the default; nil when no such model is installed.
@@ -582,6 +593,7 @@ final class AppModel {
         mlx.library.setParallel(generationsPerModel)
         mlx.library.setPromptCacheBytes(promptCacheGB << 30)
         mlx.library.setContextLimits(contextLimits)
+        mlx.library.setDepthLoops(depthLoops)
         await refreshModels()
         do {
             let report = try await engine.recoverAtLaunch()

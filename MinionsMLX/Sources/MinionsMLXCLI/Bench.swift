@@ -57,6 +57,15 @@ struct Bench: AsyncParsableCommand {
     )
     var noThinking = false
 
+    @Option(
+        help:
+            "EXPERIMENTAL (D-140): Qwen4 recurrent-depth sidecar folder (e.g. mlx/default_t3). The MLX model then runs on our own Qwen4 forward."
+    )
+    var loop: String?
+
+    @Option(help: "With --loop: core passes, 1 (stock, same forward) or the bundle's own depth.")
+    var loopPasses: Int?
+
     @Option(help: "Write the full report as JSON to this file.")
     var json: String?
 
@@ -68,6 +77,8 @@ struct Bench: AsyncParsableCommand {
         if noThinking && endpointOnly {
             throw ValidationError("--no-thinking applies to the MLX model, not --endpoint-only.")
         }
+        if loop != nil && endpointOnly { throw ValidationError("--loop applies to the MLX model.") }
+        if loopPasses != nil && loop == nil { throw ValidationError("--loop-passes needs --loop.") }
         guard repeats >= 1, maxTokens >= 1 else {
             throw ValidationError("--repeats and --max-tokens must be positive.")
         }
@@ -78,6 +89,12 @@ struct Bench: AsyncParsableCommand {
         if !endpointOnly {
             let directory = try resolveModel(model)
             let chat = MLXChatModel(directory: directory)
+            if let loop {
+                let folder = URL(fileURLWithPath: loop)
+                let passes = try loopPasses ?? Qwen4LoopAdapter.passes(in: folder)
+                note("depth loop: \(passes) pass(es), \(folder.lastPathComponent) (experimental)")
+                await chat.useDepthLoop(folder: folder, passes: passes)
+            }
             note("loading \(directory.lastPathComponent)")
             try await chat.load()
             configs.append(

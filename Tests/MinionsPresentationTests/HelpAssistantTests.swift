@@ -202,6 +202,7 @@ import Testing
             ("How do I change the theme?", "theme"),
             ("How do I tune a model?", "Tun"),
             ("How do I continue a finished task?", "Continue a task"),
+            ("How do I turn on the depth loop for Qwen4?", "Depth loop"),
             // D-108: the Xcode agent trial.
             ("how do I add an agent to xcode", "Xcode"),
             ("use it as a coding agent in Xcode", "Xcode"),

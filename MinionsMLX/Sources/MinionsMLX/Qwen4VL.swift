@@ -1366,6 +1366,9 @@ private final class Qwen4VLModelInner: Module {
     // No final norm: the mixer normalizes the streams before it merges them.
     @ModuleInfo(key: "hyper_connection_mixer") var hyperConnectionMixer: Qwen4VLGatedResidual
     @ModuleInfo(key: "vision_tower") var visionTower: Qwen4VLVisionModel?
+    /// D-140 (experimental): a recurrent-depth sidecar and how many core passes to run.
+    var loop: Qwen4LoopAdapter?
+    var loopPasses = 1
 
     init(_ args: Qwen4VLTextConfiguration, vision: Qwen4VLVisionConfiguration?) {
         hc = args.hcCount
@@ -1410,16 +1413,30 @@ private final class Qwen4VLModelInner: Module {
         let convMask = (cache?[firstLinear] as? ArraysCache)?.makeMask(N: h.dim(1))
 
         h = tiled(h, repetitions: [1, 1, hc])
-        for (i, layer) in layers.enumerated() {
-            h = layer(
-                h,
-                mask: mask,
-                convMask: convMask,
-                cache: cache?[i],
-                ids: ids,
-                positions: positions
-            )
+        func run(_ i: Int, _ x: MLXArray, _ slot: Int) -> MLXArray {
+            layers[i](x, mask: mask, convMask: convMask, cache: cache?[slot], ids: ids, positions: positions)
         }
+        guard let loop, loopPasses > 1 else {
+            for i in layers.indices { h = run(i, h, i) }
+            return hyperConnectionMixer(h).mixed
+        }
+        // D-140 (experimental): recurrent depth. Extra passes use the cache slots after the
+        // model's own, `loopPasses - 1` runs of the core's layers.
+        let core = loop.core
+        for i in 0..<core.lowerBound { h = run(i, h, i) }
+        let anchor = h
+        for i in core { h = run(i, h, i) }
+        var previous = h
+        for p in 1..<loopPasses {
+            var x = loop.entry(anchor: anchor, state: previous, pass: p)
+            for (j, i) in core.enumerated() {
+                x = loop.mix(x, previous: previous, layer: i, pass: p)
+                x = run(i, x, layers.count + (p - 1) * core.count + j)
+            }
+            previous = x
+        }
+        h = previous
+        for i in core.upperBound..<layers.count { h = run(i, h, i) }
         return hyperConnectionMixer(h).mixed
     }
 }
@@ -1636,12 +1653,33 @@ public final class Qwen4VLModel: Module, LLMModel, VLMModel, KVCacheDimensionPro
                 count: model.layers.count { !$0.isLinear }
             )
         }
-        return model.layers.map { layer in
+        func make(_ layer: Qwen4VLDecoderLayer) -> KVCache {
             if layer.isLinear {
                 return ArraysCache(size: layer.ple == nil ? 2 : 4)
             }
             return CacheList(KVCacheSimple(), Qwen4VLIndexerKeyCache())
         }
+        var caches = model.layers.map(make)
+        if let loop = model.loop, model.loopPasses > 1 {
+            for _ in 1..<model.loopPasses {
+                caches += loop.core.map { make(model.layers[$0]) }
+            }
+        }
+        return caches
+    }
+
+    /// D-140 (experimental): run the core `passes` times with `adapter` (nil or 1: stock).
+    /// `passes` must be the bundle's own (its per-pass gates are folded for that depth).
+    public func setLoop(_ adapter: Qwen4LoopAdapter?, passes: Int) throws {
+        if let adapter, passes > 1, passes != adapter.meta.numPasses {
+            throw Qwen4LoopAdapter.LoadError("this bundle is folded for \(adapter.meta.numPasses) passes")
+        }
+        model.loop = adapter
+        model.loopPasses = adapter == nil ? 1 : passes
+    }
+
+    public var loopShape: (hcCount: Int, hiddenSize: Int, layers: Int) {
+        (configuration.hcCount, configuration.hiddenSize, configuration.hiddenLayers)
     }
 
     // Not in this text-only port: the MTP head and the vision tower.

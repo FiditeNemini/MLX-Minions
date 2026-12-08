@@ -17,6 +17,7 @@ struct MinionsMLXCLI: AsyncParsableCommand {
             CheckToolset.self,
             Tune.self, Lessons.self, ImageHealthCommand.self, ObserveCommand.self, CheckPrefixCache.self,
             CheckVision.self,
+            CheckLoop.self,
             CheckContext.self, ACPCommand.self,
         ]
     )
@@ -116,6 +117,57 @@ func resolveModel(_ path: String?) throws -> URL {
         throw ValidationError("No model with a config.json under \(root). Pass --model.")
     }
     return found
+}
+
+/// D-140 (experimental): Qwen4 with the Looped-Qwen4 recurrent-depth sidecar vs stock.
+struct CheckLoop: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "check-loop",
+        abstract: "EXPERIMENTAL: compare Qwen4 with and without a recurrent-depth loop sidecar."
+    )
+
+    @Option(help: "Qwen4 (qwen4_moe) model folder.")
+    var model: String?
+
+    @Option(help: "The sidecar folder (loop_adapter_mlx.json + .safetensors), e.g. mlx/default_t3.")
+    var loop: String
+
+    @Option(help: "Text file to score (next-token NLL); keep it under ~800 tokens.")
+    var text: String
+
+    @Option(help: "Prompt for the greedy answer.")
+    var prompt = "Write a Swift function that returns the n-th Fibonacci number iteratively. Code only."
+
+    @Option(help: "Tokens to generate per answer.")
+    var maxTokens = 200
+
+    func run() async throws {
+        let folder = try resolveModel(model)
+        let text = try String(contentsOfFile: self.text, encoding: .utf8)
+        let rows = try await LoopCheck.run(
+            model: folder,
+            loop: URL(fileURLWithPath: loop),
+            text: text,
+            prompt: prompt,
+            maxTokens: maxTokens,
+            log: { print($0) }
+        )
+        for row in rows {
+            print(
+                "\n== T=\(row.passes)  NLL \(String(format: "%.5f", row.nll))  \(String(format: "%.1f", row.tokensPerSecond)) tok/s"
+            )
+            print(row.answer)
+        }
+        if rows.count == 2 {
+            print(
+                String(
+                    format: "\nNLL change T=%d vs T=1: %+.5f nats",
+                    rows[1].passes,
+                    rows[1].nll - rows[0].nll
+                )
+            )
+        }
+    }
 }
 
 /// rt-006 spike (D-076): an installed MLX model looks at a generated picture through MLXVLM;

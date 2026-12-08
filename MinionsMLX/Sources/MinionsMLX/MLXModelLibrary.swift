@@ -44,6 +44,21 @@ public final class MLXModelLibrary: ChatModel, ModelCatalog {
         var promptCacheBytes: Int = MLXModelLibrary.defaultPromptCacheBytes
         /// D-081: the user's per-model context limits (tokens), by model id.
         var contextLimits: [String: Int] = [:]
+        /// D-141: the user's depth loop per model id (2 or 3 passes; absent: off).
+        var depthLoops: [String: Int] = [:]
+    }
+
+    /// D-141 (experimental): run a model's middle layers 2 or 3 times per token with its sidecar
+    /// (`loops/default_t<N>` in the model folder). Read when the weights load, so a change
+    /// applies at the model's next load; nothing reloads here.
+    public func setDepthLoops(_ choices: [String: Int]) {
+        state.withLock { $0.depthLoops = DepthLoop.sanitized(choices) }
+    }
+
+    /// The loop model `id` would load with now (nil: off, or its bundle is missing).
+    public func depthLoop(for id: String) -> DepthLoop.Choice? {
+        let chosen = state.withLock { $0.depthLoops[id] }
+        return DepthLoop.resolve(model: root.appendingPathComponent(id, isDirectory: true), chosen: chosen)
     }
 
     /// D-081: the most context each model's tasks may use, by model id; a model not listed uses
@@ -313,7 +328,8 @@ public final class MLXModelLibrary: ChatModel, ModelCatalog {
             let made = MLXChatModel(
                 directory: folder,
                 gate: SingleFlight(limit: state.parallel),
-                promptCacheBytes: cacheBytes
+                promptCacheBytes: cacheBytes,
+                depthLoop: { [weak self] in self?.depthLoop(for: id) }
             ) {
                 [weak self] in
                 try await self?.makeRoom(for: id, folder: folder)

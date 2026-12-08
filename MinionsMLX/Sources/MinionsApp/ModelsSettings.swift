@@ -124,6 +124,7 @@ struct ModelsSettingsTab: View {
             }
 
             contextSection(rows: model.installedModels)
+            depthLoopSection(rows: model.installedModels)
 
             if let selected {
                 profileSection(for: selected)
@@ -364,6 +365,58 @@ extension ModelsSettingsTab {
             } footer: {
                 Text(
                     "The most a model's tasks may read at once: 32K unless you choose more. Long tasks are compacted (older steps summarised) with about 16K tokens left free, so a smaller limit means more compaction but quicker turns and less memory. Larger limits are slow to read: on a 9B model the first read takes about 50 seconds at 40K, 3½ minutes at 128K and 10 minutes at 256K. After that first read each turn starts from the prompt cache, which grows with the limit (about 5 GB at 128K and 10 GB at 256K on the 9B). An agent can use less (Agents page). A GGUF model's server gives each task this much; a change applies the next time the model loads."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+extension ModelsSettingsTab {
+    /// D-141 (experimental): run a Qwen4 model's middle layers 2 or 3 times per token. Off by
+    /// default; a depth is offered when its sidecar is in the model's `loops` folder.
+    @ViewBuilder
+    func depthLoopSection(rows: [ModelEntry]) -> some View {
+        @Bindable var model = model
+        let root = model.mlx.library.root
+        let loopable = rows.filter {
+            $0.external == nil
+                && DepthLoop.supports(model: root.appendingPathComponent($0.id, isDirectory: true))
+        }
+        if !loopable.isEmpty {
+            Section {
+                ForEach(loopable) { entry in
+                    let available = DepthLoop.availablePasses(
+                        in: root.appendingPathComponent(entry.id, isDirectory: true)
+                    )
+                    Picker(
+                        entry.id,
+                        selection: Binding(
+                            get: { model.depthLoops[entry.id] ?? 1 },
+                            set: { model.depthLoops[entry.id] = $0 > 1 ? $0 : nil }
+                        )
+                    ) {
+                        Text("Off").tag(1)
+                        ForEach(DepthLoop.depths, id: \.self) { passes in
+                            Text(
+                                available.contains(passes)
+                                    ? "\(passes) passes" : "\(passes) passes (sidecar not installed)"
+                            )
+                            .tag(passes)
+                            .selectionDisabled(!available.contains(passes))
+                        }
+                    }
+                    .accessibilityIdentifier("settings.models.depthLoop.\(entry.id)")
+                }
+            } header: {
+                Group {
+                    Text("Depth loop (experimental)")
+                }
+                .tweakTag("settings.models.depthLoop")
+            } footer: {
+                Text(
+                    "Runs the model's middle layers 2 or 3 times for each token, which may help long coding or reasoning runs. It roughly halves the speed at 3 passes, needs more memory, and turns off the prompt cache between turns, so each turn reads the whole conversation again. In our own coding tests it made no difference. The change applies the next time the model loads. Each depth needs its sidecar in the model's loops folder (loops/default_t2 or loops/default_t3)."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9 — 2026-12-08 (Depth loop for Qwen4, experimental)
+
+- **Settings ▸ Models ▸ Depth loop (experimental, off by default).** Qwen4 can run its middle
+  layers 2 or 3 times per token with the Looped-Qwen4 sidecar placed in the model's `loops`
+  folder. About half the speed at 3 passes and no prompt cache between turns; no gain measured on
+  our coding bench yet. `minions-mlx bench --loop <bundle> --loop-passes 1|2|3` compares depths.
+
 ## 0.1.8 — 2026-12-07 (Inkling 2 text fix, Log Reader on MLX, suggested model settings)
 
 - **Settings ▸ Models: suggested settings per kind of work.** For Qwen4, Qwen3.5, Inkling 2

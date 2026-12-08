@@ -1441,3 +1441,31 @@
   Ornith (none) are labelled starting points. Maximum tokens: code 16K, research/writing 12K
   (4B/9B 8K), capped at half the context limit, because profile `maxTokens` isn't clamped to the
   window in `AgentLoop`. Not modelled: Qwen's presence penalty 1.5 (no field yet).
+- **D-140** (2026-12-07, user: "look at doing the looping this session, we'll treat it as
+  experimental"): **recurrent depth for Qwen4 (Looped-Qwen4-35B-A3B sidecar), experimental, branch
+  `feat/looped-qwen4`.** `Qwen4LoopAdapter` (MinionsMLX/Qwen4Loop.swift) reads the `mlx/default_t3`
+  bundle (sha256 524a7968… matches its manifest) and accepts only v4 delta_rms_match / rms_match /
+  core_exit / no LoRA / no LoopCD. `Qwen4VLModelInner` runs core 12..<28 `passes` times with
+  per-pass caches after the model's own slots; off unless `setLoop` is called (app, agents and the
+  library text path untouched). Provenance: math ported from jasontitus/loopedqwen-next (MIT),
+  `loop_math.py` and `mlx_flash/looped_qwen38_flash.py`; weights sliderforthewin (MIT), not
+  committed (`models/loops/`). CLI `minions-mlx check-loop`. First run (Debug build, 8-bit Qwen4,
+  666 tokens of docs/user): NLL 2.05883 → 2.05827 (−0.00055 nats), greedy Fibonacci answer
+  coherent and equivalent at T=3, 10.9 → 5.5 tok/s (2.0× slower). 8 Dec (user: "run the bench"):
+  Release 44.3 → 23.2 tok/s; `bench --loop <bundle> --loop-passes N` (MLXChatModel.useDepthLoop:
+  loads through MLXVLM and applies the loop; bench only). Code suite, 3 repeats: 12/12 at both T=1
+  and T=3, so the suite is too easy to show a quality gain; T=3 doubles median wall time
+  (10.3 → 19.0 s). Not adopted for agents: no measured gain, half the speed.
+- **D-141** (2026-12-08, user: "add the option so even there's no immediate benefit, the option is
+  there to turn it on for longer runs. Off by default, with 1,2,3 optional"): **Settings ▸ Models ▸
+  Depth loop (experimental)**, per model, Off (1 pass) / 2 / 3; listed only for `qwen4_moe`
+  models. `DepthLoop` (MinionsEngine, tested) finds bundles in the model's
+  `loops/default_t<N>` and checks the JSON's `num_passes`; a depth without its bundle shows
+  "(sidecar not installed)" and can't be chosen. `MLXModelLibrary.setDepthLoops`, stored in
+  `models.depthLoops`; each `MLXChatModel` reads its choice when the weights load (applies at the
+  next load, never reloads by itself). A looped model loads through MLXVLM, so the prompt cache
+  between turns is off (as for image loads). A bundle that doesn't fit fails the load with a
+  reason: no silent fallback. Memory admission doesn't count the extra core caches yet.
+  `default_t3` copied from `models/loops/` into the installed Qwen4 folder; `default_t2`
+  downloaded on the user's yes (8 Dec; sha256 29ad0883… = the Hub's LFS hash) to `models/loops/`
+  and installed too. check-loop T=2: NLL −0.00003, 41.3 → 28.8 tok/s (1.43×), answer correct.

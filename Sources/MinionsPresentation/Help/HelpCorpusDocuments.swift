@@ -508,6 +508,25 @@ extension HelpCorpus {
             afterwards. From the command line, `minions-mlx task run --context-cap <tokens>` overrides both
             for one run (0 turns compaction off) and `--compact-reserve <tokens>` sets the headroom.
 
+            ### Can Qwen4 think harder on long runs? (Depth loop, experimental)
+
+            **Settings ▸ Models ▸ Depth loop** lets the Qwen4 model run its middle layers **2 or 3 times**
+            for each token, using a small extra file (a "sidecar"; Looped-Qwen4-35B-A3B, MIT licence). It is
+            **Off** by default and only Qwen4 models are listed. Its authors report better coding and maths
+            scores at 3 passes; in our own coding tests both settings passed every case, so treat it as an
+            experiment for long coding or reasoning runs.
+
+            What it costs: the model writes more slowly, at about two-thirds of its usual speed with 2
+            passes (29 instead of 41 tokens a second) and about half with 3 (23 instead of 44), it needs a little more memory, and the prompt cache between turns is off,
+            so each turn reads the whole conversation again. The choice applies the next time the model
+            loads (after it is unloaded or the app restarts).
+
+            Each depth needs its sidecar in the model's folder: `loops/default_t2` for 2 passes,
+            `loops/default_t3` for 3, each with `loop_adapter_mlx.json` and `loop_adapter_mlx.safetensors`.
+            A depth whose sidecar is missing shows "(sidecar not installed)" and can't be chosen. If a
+            sidecar doesn't match the model, the model fails to load and says why; it never falls back
+            quietly to another setting.
+
             ### Templates
 
             In a task's thread, **Save as Template…** keeps its request, agent, grants, kind of work and
