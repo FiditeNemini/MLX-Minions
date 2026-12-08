@@ -614,7 +614,9 @@ files over 256 KiB, files that are not text, links, hidden files, dependency and
 and private keys are left out). The agent can run commands and create or change files there.
 Your folder is never changed by the task: you review what it changed and apply the files you
 choose (see "Review and apply an agent's file changes"). Because there is no network, package
-installs and downloads fail, and the agent is told to say so rather than retry. A command is
+installs and downloads fail; when one does, the agent is reminded that the sandbox is offline
+by design and told to say what it couldn't do (or that the task needs the Web grant) rather
+than look for a way round. A command is
 stopped after 2 minutes unless the agent asks for longer (10 minutes at most). The sandbox is
 removed when the task ends; what the task changed is kept with the task for you to review. The
 first time a sandbox is needed, the sandbox image is downloaded once, by its exact fingerprint,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.10 — 2026-12-08 (agents give up honestly when offline)
+
+- **Agents are told when a command failed because the sandbox is offline.** A network error
+  (could not resolve host, EAI_AGAIN, …) now comes back with a note that the sandbox has no
+  network by design, so the model says what it couldn't do, or that the task needs the Web
+  grant, instead of hunting for mirrors and caches. Unattended runs that stop on risky calls
+  now warn the model how many it has left. On the offline-install test, Qwen4 and Inkling 2
+  went from 0–1 of 3 to 3 of 3; Ornith from 0 to 2 of 3.
+
 ## 0.1.9 — 2026-12-08 (Depth loop for Qwen4, experimental)
 
 - **Settings ▸ Models ▸ Depth loop (experimental, off by default).** Qwen4 can run its middle

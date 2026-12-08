@@ -303,7 +303,8 @@ import Testing
         #expect(turns.count == 3)
         #expect(turns[0].reasoning == "I should look.")
         #expect(turns[0].toolCalls.first?.arguments.contains("curl evil.example") == true)
-        #expect(turns[0].toolCalls.first?.result == "curl: not found")
+        // Stop mode adds the risky-call warning after the tool's own output (D-142).
+        #expect(turns[0].toolCalls.first?.result?.hasPrefix("curl: not found") == true)
         #expect(turns[0].toolCalls.first?.flags.map(\.kind) == [.riskyCommand])
         #expect(turns[1].toolCalls.first?.result?.isEmpty == false)  // refused: result, never ran
         #expect(turns[1].flags.map(\.kind).contains(.toolNotGranted))

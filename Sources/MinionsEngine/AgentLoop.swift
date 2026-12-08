@@ -345,6 +345,8 @@ public struct AgentLoop: Sendable {
         var failedCalls: [String: Int] = [:]
         /// The call just screened was denied and answered; don't run it.
         var refusedThisCall = false
+        /// D-142: a warning to add to this call's result (a risky call that ran in stop mode).
+        var riskNote: String?
         /// RT-008: where compaction starts on this task's model; nil when off or the window is unknown.
         var budget: ContextBudget?
         /// The conversation's length at the last generation and the prompt tokens it reported.
@@ -794,7 +796,10 @@ public struct AgentLoop: Sendable {
             return nil
         case .stop:
             run.riskyCalls += 1
-            guard run.riskyCalls >= Self.maxRiskyCalls else { return nil }
+            guard run.riskyCalls >= Self.maxRiskyCalls else {
+                run.riskNote = OfflineHints.riskWarning(why: why, left: Self.maxRiskyCalls - run.riskyCalls)
+                return nil
+            }
             return Stopped(task: try await stopForRisk(call, why: why, actor: actor, taskID: taskID))
         case .ask, .allowList:
             guard let approvals else { return nil }
@@ -1010,10 +1015,17 @@ public struct AgentLoop: Sendable {
                 fields: Self.telemetryFields(call, outcome, thrown: thrown, start: callStart)
             )
 
+            // D-142: notes from the system, after the tool's own output.
+            let riskNote = run.riskNote ?? ""
+            run.riskNote = nil
+            let toolName = call.name
+            let notes = { (text: String) in (OfflineHints.note(tool: toolName, output: text) ?? "") + riskNote
+            }
             switch outcome {
             case .result(let text):
                 try await audit(actor, taskID, .ok, ["tool": .string(call.name)])
-                try await record(call, result: text, run: &run)
+                let extra = notes(text)
+                try await record(call, result: text + extra, run: &run)
                 try await stores.lifecycle.note(taskID: taskID, event: .toolResult, reason: nil)
                 return nil
             case .image(let text, let image):
@@ -1032,7 +1044,8 @@ public struct AgentLoop: Sendable {
                 ]
                 if let thrown { detail["errorType"] = .string(String(thrown.prefix(80))) }
                 try await audit(actor, taskID, .error, detail)
-                if let stopped = try await recordFailure(call, text, run: &run) { return stopped }
+                let extra = notes(text)
+                if let stopped = try await recordFailure(call, text + extra, run: &run) { return stopped }
                 try await stores.lifecycle.note(taskID: taskID, event: .toolResult, reason: nil)
                 return nil
             case .askUser(let question):

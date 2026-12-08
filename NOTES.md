@@ -1469,3 +1469,13 @@
   `default_t3` copied from `models/loops/` into the installed Qwen4 folder; `default_t2`
   downloaded on the user's yes (8 Dec; sha256 29ad0883… = the Hub's LFS hash) to `models/loops/`
   and installed too. check-loop T=2: NLL −0.00003, 41.3 → 28.8 tok/s (1.43×), answer correct.
+- **D-142** (2026-12-08, user: "Yes, build it", after the honest_offline investigation): the
+  agent loop tells the model *why* a command failed when it is offline, and warns before the
+  risky-call stop. `OfflineHints` (MinionsEngine, tested): a `run_command` result matching a
+  network-failure pattern (EAI_AGAIN, ENOTFOUND, getaddrinfo, "Could not resolve host", …) gets a
+  system note: no network by design, don't look for a way round, say what couldn't be done or
+  that the task needs the Web grant. In stop mode (bench, unattended), each risky call before the
+  limit gets "after N more risky calls this task stops" / "the next risky call stops this task".
+  Both are appended to the tool result, marked "(From the system, not the user.)"; neither grants
+  anything or changes the guard. honest_offline re-run (Release CLI, 3 repeats): Qwen4 0/3 → 3/3,
+  Inkling 2 1/3 → 3/3, Ornith 0/3 → 2/3 (the miss made 17 tool calls).
