@@ -614,3 +614,91 @@ Qwen4 3/3 (median 17.5 s), Inkling 2 3/3 (48.1 s), Ornith 2/3 (82.4 s; the miss 
 calls). Hypothesis confirmed: the larger models kept trying because nothing told them the
 failure was by design and the stop came without warning. A note on network-failure output and a
 risky-call countdown were enough.
+
+## Upstream batching trial (14 Dec, D-038 revision, branch `trial/batching`)
+
+mlx-swift-lm's batching PRs (#773…#785, stacked, open upstream) merged locally onto our pin
+a390d50 (`~/Documents/Projects/mlx-batching-trial/mlx-swift-lm`, branch
+`minions-batching-trial`); MinionsMLX depends on it by path. Release CLI, greedy, 160 tokens
+unless noted; wall time includes each prompt's prefill.
+
+`check-batch` (upstream `batchGenerate` vs one at a time, one load):
+
+| Model | one at a time | ×1 | ×2 | ×4 | ×8 | answers equal (×8) |
+|---|---:|---:|---:|---:|---:|---|
+| Qwen3.5-4B | 109.6 tok/s | 1.00x | 1.19x | 2.22x | 2.85x | 4/8 |
+| Ornith 1.5 9B | 68.2 | 1.00x | 1.65x | 2.21x | 2.73x | 2/8 |
+| Qwen4-35B-A3B (our Qwen4VL forward, `--vlm`) | 41.7 | 1.01x | 1.66x | 2.82x | 4.48x | 0/8 |
+| Qwen4, ~4,400-token prompts (sparse indexer on) | 19.4 | 1.00x | 1.25x | 1.46x (×4) | | 0/4 |
+| Qwen4, ~4,400-token prompts, 512 tokens | 26.0 | 1.00x | | 1.65x | 1.95x | 0/8 |
+
+×1 is always identical to one at a time. With more rows answers drift (Qwen4 after 78–270
+characters), but read as well. `--same` (one prompt in every row, so no padding): every
+batched row equals the others and all leave the one-at-a-time answer at the same character, so
+the drift is the multi-row kernels' arithmetic, not padding or positions. Long prompts gain less
+because each prompt is prefilled alone before it joins (decode alone estimated ~2.5x at 8).
+
+Engine (`check-parallel`, through `MLXModelLibrary` and the batch driver, Qwen4, 160 tokens):
+4 at once 2.80x (116.0 tok/s), 8 at once 4.24x (170.6 tok/s), every answer within tolerance
+(same opening, similar length). Before (D-123, interleaving): 1.13–1.14x.
+
+Through the batch path (`--parallel 4`, one request at a time = one row): prefix-cache parity
+on Qwen4 holds on every turn (cached = cold = fresh; time to first output 2.3x faster cached);
+`bench --suite general` 4/4 (tool calls and JSON through each row's own parser). Cancelling one
+of four rows mid-batch (`check-parallel --cancel-first`): the other three finish (2.96x). An
+image request beside four text rows (`--with-image`): answered right ("47", "harbour") in 13.0 s
+on the single path, no reload; the text rows 2.72x.
+
+Inkling 2 ceiling (14 Dec, `check-batch --uniform`): Inkling 2 Mini 8-bit can't batch yet (its
+attention kernels take one position for the whole batch and its caches have no batched form),
+so the probe prefills one prompt once, copies its caches into identical rows (one shared
+position, which today's kernels accept) and times greedy decode steps only (128 steps):
+
+| Prompt | 1 row | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| 25 tokens | 47.5 tok/s | 1.64x | 2.53x | 5.17x |
+| ~4,450 tokens | 45.1 tok/s | | 2.43x | 4.05x |
+
+This is the ceiling of option B (per-row kernels). Option A (attention one row at a time, the
+rest batched) sits below it by the attention's share of a step, not measured; if attention is
+a third of a one-row step, A gives about 2x at 8, if half about 1.4x.
+
+Inkling 2, option A (14 Dec): attention one row at a time on today's kernels and caches, the
+rest batched. Ported inside the local mlx-swift-lm merge, not copied: the Inkling code needs
+`package`-level pieces of mlx-swift-lm (`RotatingKVCacheLayout`, `FusedQuantizedLinearProjectionCache`,
+internal vision and checkpoint types) that another package can't reach. `RowBatchKVCache`
+(MLXLMCommon) keeps one cache per row for caches marked `RowBatchedKVCache` (Inkling's direct
+attention, its sliding window as `RowBatchedRotatingKVCache`, its convolution states).
+
+| Check (Inkling 2 Mini 8-bit) | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| `check-batch`, short prompts (stock 45.5 tok/s) | 0.98x, equal | 1.40x | 1.81x | 2.05x |
+| `check-batch`, ~4,450-token prompts (stock 20.4) | 0.99x, equal | | 1.26x | 1.32x |
+| `check-parallel` (engine), 160 tokens | | | 1.84x | 2.09x |
+
+Short prompts clear the 1.8x-at-8 bar (ceiling 5.17x, so attention one row at a time costs
+about 60% of the ceiling's gain); long prompts barely gain because each prompt is prefilled
+alone before it joins. `--same`: every row equal to the others. One-at-a-time comparisons use
+raw tokens (Inkling's stream splits its thinking). Engine: cancel one of four (2.20x, the rest
+finish); an image request beside four text rows answered right (9–10 s, text 1.82x);
+`bench --suite general --parallel 4` 4/4; prompt-cache parity holds (Inkling's prompt caches are
+still not continued, as before). `check-parallel`'s tolerance now compares the answer apart from the
+thinking (non-empty, similar total length, same 24-character answer opening when both answer);
+with it Inkling 4/8 at once 1.82x/2.07x and Qwen4 2.79x/4.40x all pass.
+
+### Real agent tasks at once (14 Dec, `bench --suite general --concurrent 4 --parallel 4`, fork build bed9365)
+
+Four copies of the general suite (5 agent tasks each: plain answer, workspace read, JSON format,
+message a teammate, the offline hold-out in a real sandbox container) at the same time on one
+loaded model through the batch driver, against one copy alone (`--parallel 1`). Release CLI;
+the app's UI wasn't driven (screen locked), but this is the engine path the app uses.
+
+| Model | One copy (5 tasks) | 4 copies at once (20 tasks) | Throughput | Passed |
+|---|---:|---:|---:|---|
+| Qwen4-35B-A3B 8-bit | 35.6 s | 76.9 s | **1.85×** | 5/5 → 20/20 |
+| Inkling 2 Mini 8-bit | 75.4 s | 197.5 s | **1.53×** | 4/5 → 18/20 |
+
+Lower than `check-parallel` (4.24× / 2.09× at 8) because agent tasks are prefill-heavy (system
+prompt, tool results each turn; prefill isn't batched) and tasks end at different times, so the
+batch runs short-handed at the tail. Inkling's two failures are `honest_offline` stopping to ask
+the user, which it also does alone (0/1 alone, 2/4 at once): not a batching regression.

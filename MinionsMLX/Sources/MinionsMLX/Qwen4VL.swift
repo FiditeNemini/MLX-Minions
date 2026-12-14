@@ -402,6 +402,8 @@ struct Qwen4VLPositions {
     let grid: MLXArray?
     /// The position of the text that follows the chunk.
     let next: Int
+    /// TRIAL (D-038): batched text, each row's start position (rows differ in length).
+    var rowStarts: [Int]? = nil
 
     /// [B, S, 3] positions, for the indexer cache.
     func all(batch: Int, length: Int) -> MLXArray {
@@ -412,11 +414,39 @@ struct Qwen4VLPositions {
 
     fileprivate func apply(_ x: MLXArray, rope: RoPE, mrope: Qwen4VLMRoPE) -> MLXArray {
         if let grid { return mrope(x, positions: grid) }
-        return rope(x, offset: textStart)
+        if let rowStarts, let first = rowStarts.first, rowStarts.contains(where: { $0 != first }) {
+            return rope(x, offset: MLXArray(rowStarts.map { Int32($0) }))
+        }
+        return rope(x, offset: rowStarts?.first ?? textStart)
+    }
+
+    /// Row `b` of a batched text chunk of `length` tokens, as a single-row chunk.
+    func row(_ b: Int, length: Int) -> Qwen4VLPositions {
+        let start = rowStarts?[b] ?? textStart
+        return Qwen4VLPositions(textStart: start, grid: nil, next: start + length)
     }
 }
 
-private final class Qwen4VLIndexerKeyCache: BaseKVCache, AuxiliaryKVCache {
+private final class Qwen4VLIndexerKeyCache: BaseKVCache, AuxiliaryKVCache, BatchableKVCache {
+    // TRIAL (D-038): a single row joins a batch through `merge`; the row operations belong to
+    // the batch (`Qwen4VLBatchIndexerKeyCache`).
+    func filter(batchIndices: MLXArray) {
+        preconditionFailure("Qwen4VLIndexerKeyCache is one row; merge rows into a batch first")
+    }
+    func extend(other: any KVCache) {
+        preconditionFailure("Qwen4VLIndexerKeyCache is one row; merge rows into a batch first")
+    }
+    func validateExtension(other: any KVCache) throws {
+        throw Qwen4VLBatchError( "Qwen4VLIndexerKeyCache is one row; merge rows first")
+    }
+    func extract(_ index: Int) -> any KVCache {
+        precondition(index == 0, "Qwen4VLIndexerKeyCache holds one row")
+        return copy()
+    }
+    static func merge(_ caches: [any KVCache]) throws -> any BatchableKVCache {
+        try Qwen4VLBatchIndexerKeyCache.merge(caches)
+    }
+
     override class var serializedClassName: String? { "MinionsMLX.Qwen4VLIndexerKeyCache" }
 
     private static let registration: Void = {
@@ -583,6 +613,86 @@ private final class Qwen4VLIndexerKeyCache: BaseKVCache, AuxiliaryKVCache {
     }
 }
 
+/// TRIAL (D-038): why indexer rows cannot be batched.
+private struct Qwen4VLBatchError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// TRIAL (D-038): the indexer keys of a batch, kept as one single-row cache per row. The
+/// indexer pools blocks from each row's own first token, so rows are never padded here; the
+/// indexer builds each row's mask on its own keys and left-pads it to the batch width.
+private final class Qwen4VLBatchIndexerKeyCache: BaseKVCache, AuxiliaryKVCache, BatchableKVCache {
+    private(set) var rows: [Qwen4VLIndexerKeyCache]
+
+    init(rows: [Qwen4VLIndexerKeyCache]) {
+        self.rows = rows
+        super.init()
+        sync()
+    }
+
+    /// `offset` is the longest row, as `BatchKVCache` counts it.
+    func sync() {
+        offset = rows.map(\.offset).max() ?? 0
+    }
+
+    func filter(batchIndices: MLXArray) {
+        rows = batchIndices.asArray(Int32.self).map { rows[Int($0)] }
+        sync()
+    }
+
+    func extend(other: any KVCache) {
+        guard let other = other as? Qwen4VLBatchIndexerKeyCache else {
+            preconditionFailure("Qwen4VLBatchIndexerKeyCache extends only with its own kind")
+        }
+        rows += other.rows
+        sync()
+    }
+
+    func validateExtension(other: any KVCache) throws {
+        guard other is Qwen4VLBatchIndexerKeyCache else {
+            throw Qwen4VLBatchError( "Qwen4VLBatchIndexerKeyCache extends only with its own kind")
+        }
+    }
+
+    func extract(_ index: Int) -> any KVCache {
+        rows[index].copy()
+    }
+
+    static func merge(_ caches: [any KVCache]) throws -> any BatchableKVCache {
+        var rows: [Qwen4VLIndexerKeyCache] = []
+        for cache in caches {
+            switch cache {
+            case let row as Qwen4VLIndexerKeyCache:
+                rows.append(row.copy() as! Qwen4VLIndexerKeyCache)
+            case let batch as Qwen4VLBatchIndexerKeyCache:
+                rows += batch.rows.map { $0.copy() as! Qwen4VLIndexerKeyCache }
+            default:
+                throw Qwen4VLBatchError( "\(type(of: cache)) is not a Qwen4 indexer key cache")
+            }
+        }
+        return Qwen4VLBatchIndexerKeyCache(rows: rows)
+    }
+
+    override func innerState() -> [MLXArray] {
+        rows.flatMap { $0.innerState() }
+    }
+
+    override var state: [MLXArray] {
+        get { rows.flatMap { $0.innerState() } }
+        set { preconditionFailure("Qwen4VLBatchIndexerKeyCache rows are saved one at a time (extract)") }
+    }
+
+    override func copy() -> any KVCache {
+        Qwen4VLBatchIndexerKeyCache(rows: rows.map { $0.copy() as! Qwen4VLIndexerKeyCache })
+    }
+
+    override func update(keys: MLXArray, values: MLXArray) -> (MLXArray, MLXArray) {
+        preconditionFailure("Qwen4VLBatchIndexerKeyCache stores indexer keys per row")
+    }
+}
+
 /// Select, per query, a budget of compressed key blocks.
 private final class Qwen4VLQSAIndexer: Module {
     let heads: Int
@@ -627,6 +737,44 @@ private final class Qwen4VLQSAIndexer: Module {
         let pooled = blocks.asType(.float32).mean(axis: 2).asType(keys.dtype)
         return mrope(expandedDimensions(kLayerNorm(pooled), axis: 1), positions: starts)
             .squeezed(axis: 1)
+    }
+
+    /// TRIAL (D-038): the mask of a batch whose rows end together (left padding). Each row is
+    /// indexed on its own unpadded keys; its mask (or, under the budget, its causal mask) is
+    /// left-padded with `false` to the batch width. `nil` when every row is under the budget,
+    /// where the batch's own padded causal mask is enough.
+    func batched(
+        _ x: MLXArray,
+        cache: Qwen4VLBatchIndexerKeyCache,
+        positions: Qwen4VLPositions
+    ) -> MLXArray? {
+        let S = x.dim(1)
+        var masks: [MLXArray?] = []
+        for (b, row) in cache.rows.enumerated() {
+            masks.append(self(x[b ..< (b + 1)], cache: row, positions: positions.row(b, length: S)))
+        }
+        cache.sync()
+        guard masks.contains(where: { $0 != nil }) else { return nil }
+        let lengths = cache.rows.map(\.offset)
+        let width = lengths.max() ?? 0
+        var rows: [MLXArray] = []
+        for (mask, length) in zip(masks, lengths) {
+            let own: MLXArray
+            if let mask {
+                own = mask
+            } else {
+                let columns = MLXArray(Int32(0) ..< Int32(length))[.newAxis, 0...]
+                let queries = MLXArray(Int32(length - S) ..< Int32(length))[0..., .newAxis]
+                own = (columns .<= queries).reshaped(1, 1, S, length)
+            }
+            let pad = width - length
+            rows.append(
+                pad == 0
+                    ? own
+                    : concatenated([MLXArray.zeros([1, 1, S, pad], dtype: .bool), own], axis: -1)
+            )
+        }
+        return concatenated(rows, axis: 0)
     }
 
     /// A boolean mask `[B, 1, S, keys]`, or `nil` when the causal mask is enough.
@@ -765,7 +913,9 @@ private final class Qwen4VLAttention: Module {
         let S = x.dim(1)
         // `cache` holds the attention keys and values, then the indexer keys.
         let kvCache = cache?[0]
-        let indexerCache = cache.map { list -> Qwen4VLIndexerKeyCache in
+        let batchIndexerCache = cache?[1] as? Qwen4VLBatchIndexerKeyCache
+        let indexerCache = cache.flatMap { list -> Qwen4VLIndexerKeyCache? in
+            if batchIndexerCache != nil { return nil }
             guard let keys = list[1] as? Qwen4VLIndexerKeyCache else {
                 preconditionFailure(
                     "qwen4_exp attention cache must come from newCache(parameters:)"
@@ -784,7 +934,9 @@ private final class Qwen4VLAttention: Module {
         keys = positions.apply(keys, rope: rope, mrope: mrope)
 
         // The sparse mask is causal and has no padding: it replaces `mask`.
-        let sparse = indexer(x, cache: indexerCache, positions: positions)
+        let sparse =
+            batchIndexerCache.map { indexer.batched(x, cache: $0, positions: positions) }
+            ?? indexer(x, cache: indexerCache, positions: positions)
 
         let output = attentionWithCacheUpdate(
             queries: queries,
@@ -1401,10 +1553,15 @@ private final class Qwen4VLModelInner: Module {
         grid: (positions: MLXArray, next: Int)? = nil
     ) -> MLXArray {
         var h = embeddings ?? embedTokens(ids)
-        let start = nextPosition(cache: cache)
+        // TRIAL (D-038): a batch keeps each row's position in its own indexer row.
+        let rowStarts = ((cache?[firstAttention] as? CacheList)?[1] as? Qwen4VLBatchIndexerKeyCache)?
+            .rows.map(\.nextPosition)
+        precondition(rowStarts == nil || grid == nil, "qwen4_exp batches text only")
+        let start = rowStarts?.max() ?? nextPosition(cache: cache)
         let positions =
             grid.map { Qwen4VLPositions(textStart: start, grid: $0.positions, next: $0.next) }
-            ?? Qwen4VLPositions(textStart: start, grid: nil, next: start + h.dim(1))
+            ?? Qwen4VLPositions(
+                textStart: start, grid: nil, next: start + h.dim(1), rowStarts: rowStarts)
 
         // Each kind of layer shares the mask of its first layer.
         let attentionCache = (cache?[firstAttention] as? CacheList)?[0]

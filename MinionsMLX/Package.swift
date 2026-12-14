@@ -30,11 +30,12 @@ let package = Package(
         .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.33.0"),
         // Qwen3.5 (Models/Qwen35.swift) and the tool-call parsers live here. The FoundationModels
         // trait needs macOS 27 types; off until the floor moves (NOTES.md D-003).
-        // D-123: pinned to main at the merge of #818 (qwen4_exp), which also has #821 (Inkling 2),
-        // until a release after 3.33.0 ships them; then back to `from:` that release.
+        // D-038 revision (2026-12-14, user): the user's fork, branch `minions-batching` = upstream
+        // a390d50 (D-123's pin) + the batching PRs #773..#785 + our Inkling 2 row batching.
+        // Back to upstream `from:` the first release that ships batching; then redo the Inkling port.
         .package(
-            url: "https://github.com/ml-explore/mlx-swift-lm",
-            revision: "a390d50b532a628a51de88fafb1c2b34579b139b",
+            url: "https://github.com/FiditeNemini/mlx-swift-lm",
+            revision: "adb6f08637920dc405efab37139632d9200a3487",
             traits: []
         ),
         // Tokenizer (Apache 2.0), bridged into MLXLMCommon by MLXHuggingFace's macro.

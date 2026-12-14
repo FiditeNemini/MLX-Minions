@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.12 — 2026-12-14 (small fix)
+
+- **A new agent or skill starts with the cursor in Name again.** The editor's two-column layout
+  had made the focus request arrive before the field was on screen.
+
+## 0.1.11 — 2026-12-14 (several tasks at once on one model)
+
+- **Tasks on the same model now run together instead of queuing.** Text generations share one
+  batched decode on Qwen3.5, Ornith, Qwen4 and Inkling 2 (Settings ▸ Models, generations per
+  model, default 4). Four agent tasks at once finish about 1.85× sooner overall on Qwen4 and
+  1.5× on Inkling 2; one task alone runs exactly as before. Qwen4 now loads with vision from the
+  start, so a task with an image no longer reloads the model; image requests run beside the batch.
+  Built on a pinned fork of mlx-swift-lm until upstream releases batching.
+
 ## 0.1.10 — 2026-12-08 (agents give up honestly when offline)
 
 - **Agents are told when a command failed because the sandbox is offline.** A network error

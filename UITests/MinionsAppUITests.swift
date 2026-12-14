@@ -43,6 +43,19 @@ final class MinionsAppUITests: XCTestCase {
         return match
     }
 
+    /// Editors in a narrow pane use one column, so later fields sit below the fold: macOS UI tests
+    /// don't scroll an element into view before clicking it, and the form makes off-screen rows
+    /// lazily. Scrolls the form that holds `anchor` until `target` can be clicked.
+    @discardableResult
+    private func reveal(_ target: XCUIElement, inFormWith anchor: String) -> XCUIElement {
+        let form = app.scrollViews.containing(.any, identifier: anchor).firstMatch
+        for _ in 0..<15 where !(target.exists && target.isHittable) {
+            form.scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(target.exists && target.isHittable, "\(target) can be clicked")
+        return target
+    }
+
     // MARK: First screen
 
     func testFirstLaunchOpensSetupWithTheModelMissing() {
@@ -71,6 +84,9 @@ final class MinionsAppUITests: XCTestCase {
         open("Audit")
         element("audit.verify")
         open("Toolsets")
+        // The page opens on Tools; the proposed toolsets' list is behind the Proposed tab.
+        element("toolsets.tabs")
+        app.radioButtons["Proposed"].firstMatch.click()
         element("toolsets.list")
         open("Help & Feedback")
         XCTAssertTrue(app.radioButtons["Ask"].waitForExistence(timeout: 5))
@@ -88,7 +104,10 @@ final class MinionsAppUITests: XCTestCase {
         let name = element("agents.editor.name")
         name.typeText("Tester")
         // Save also needs instructions.
-        let instructions = element("agents.editor.instructions")
+        let instructions = reveal(
+            app.descendants(matching: .any)["agents.editor.instructions"].firstMatch,
+            inFormWith: "agents.editor.name"
+        )
         instructions.click()
         instructions.typeText("Answer briefly.")
         element("agents.editor.save").click()
@@ -123,9 +142,11 @@ final class MinionsAppUITests: XCTestCase {
 
         open("Agents")
         element("agents.new").click()
-        XCTAssertTrue(
-            app.checkBoxes["tldr-first"].waitForExistence(timeout: 5),
-            "the agent editor offers the skill"
+        element("agents.editor.name")
+        // The editor offers the skill (a switch in the grouped form, so found by identifier).
+        reveal(
+            app.descendants(matching: .any)["agents.editor.skill.tldr-first"].firstMatch,
+            inFormWith: "agents.editor.name"
         )
     }
 

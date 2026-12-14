@@ -88,6 +88,13 @@ public final class MLXChatModel: ChatModel {
     }
 }
 
+/// D-038: a prefilled row on its way to the batch driver (only handed across once).
+private struct SendableJoin: @unchecked Sendable {
+    let cache: [KVCache]
+    let fed: Int
+    let handler: TextToolTokenLoopHandler
+}
+
 /// Owns the loaded model and the single-flight queue (RT-001).
 actor ModelSlot {
     let directory: URL
@@ -109,6 +116,10 @@ actor ModelSlot {
     private(set) var loadedDepth: DepthLoop.Choice?
     /// D-068: prompt caches kept between turns on this model.
     nonisolated let promptCache: PromptCacheStore
+    /// D-038 (trial/batching): text generations decode together when the loaded model batches.
+    private(set) var batchDriver: BatchDriver?
+    /// The loaded model's prompt caches can be continued (text-only load, or our Qwen4 forward).
+    private var cachesReusable = true
 
     init(
         directory: URL,
@@ -136,6 +147,7 @@ actor ModelSlot {
         loaded = nil
         loadedVision = false
         loadedDepth = nil
+        batchDriver = nil
         promptCache.clear()
         // The container's arrays go with it; hand the freed buffers back to the system.
         MLX.GPU.clearCache()
@@ -152,6 +164,7 @@ actor ModelSlot {
         if vision, loaded != nil {
             log.info("reloading \(self.directory.lastPathComponent, privacy: .public) with its vision tower")
             loaded = nil
+            batchDriver = nil
             promptCache.clear()
             MLX.GPU.clearCache()
         }
@@ -201,6 +214,41 @@ actor ModelSlot {
         loaded = container
         loadedVision = viaVLM
         loadedDepth = depth
+        // D-038: our Qwen4 forward continues prompt caches and batches text; with a depth loop
+        // it runs alone (the loop's extra cache slots are not batched).
+        let configData = try? Data(contentsOf: directory.appendingPathComponent("config.json"))
+        let bytesPerToken = configData.flatMap { KVCacheEstimate.bytesPerToken(config: $0) } ?? 0
+        let (reusable, driver) = await container.perform { context -> (Bool, BatchDriver?) in
+            let ours = context.model is Qwen4VLModel
+            let reusable = !viaVLM || ours
+            // Inkling 2 (MLXVLM only) batches by rows (D-038 trial); its prompt caches are
+            // still not continued.
+            guard depth == nil || depth!.passes <= 1, BatchDriver.supports(context.model),
+                !viaVLM || ours || context.model is Inkling2
+            else { return (reusable, nil) }
+            var stops = context.configuration.eosTokenIds
+            if let eos = context.tokenizer.eosTokenId { stops.insert(eos) }
+            for token in context.configuration.extraEOSTokens {
+                if let id = context.tokenizer.convertTokenToId(token) { stops.insert(id) }
+            }
+            if let unknown = context.tokenizer.unknownTokenId { stops.insert(unknown) }
+            stops.formUnion(
+                TextToolTokenLoopHandler(
+                    tokenizer: context.tokenizer,
+                    format: context.configuration.toolCallFormat ?? .json
+                ).additionalStopTokenIDs
+            )
+            return (
+                reusable, BatchDriver(model: context.model, stopTokens: stops, bytesPerToken: bytesPerToken)
+            )
+        }
+        cachesReusable = reusable
+        batchDriver = driver
+        if driver != nil {
+            log.info(
+                "\(self.directory.lastPathComponent, privacy: .public) decodes text generations in batches"
+            )
+        }
         return container
     }
 
@@ -269,10 +317,51 @@ actor ModelSlot {
         // D-068: a text-only prompt may start from a kept prefix (exact token match only).
         let store = promptCache
         let reusable =
-            store.isEnabled && !loadedVision && lmInput.image == nil && lmInput.video == nil
+            store.isEnabled && cachesReusable && lmInput.image == nil && lmInput.video == nil
             && lmInput.audio == nil
             && lmInput.text.mask == nil
         let tokens: [Int] = reusable ? lmInput.text.tokens.asArray(Int.self) : []
+        let promptStart = Date()
+        let textOnly =
+            lmInput.image == nil && lmInput.video == nil && lmInput.audio == nil
+            && lmInput.text.mask == nil
+        if let driver = batchDriver, textOnly, gate.limit > 1,
+            let batched = try await Self.joinBatch(
+                driver,
+                container: container,
+                lmInput: lmInput,
+                request: request,
+                settings: settings,
+                tools: toolSchemas,
+                store: reusable ? store : nil
+            )
+        {
+            try await consume(
+                batched.events,
+                request: request,
+                generation: Task {
+                    await withTaskCancellationHandler {
+                        _ = await batched.outcome.value
+                    } onCancel: {
+                        driver.cancel(batched.ticket)
+                    }
+                },
+                emit: emit
+            ) { [promptTokens = lmInput.text.tokens.size] in
+                let outcome = await batched.outcome.value
+                if let error = outcome.error { throw error }
+                return .finished(
+                    GenerationStats(
+                        promptTokens: promptTokens,
+                        completionTokens: outcome.completionTokens,
+                        promptSeconds: batched.promptSeconds,
+                        decodeSeconds: outcome.decodeSeconds
+                    )
+                )
+            }
+            _ = promptStart
+            return
+        }
         // generateTask, not container.generate: it also returns the task doing the GPU work.
         let (stream, generation) = try await container.perform(nonSendable: lmInput) {
             context,
@@ -298,6 +387,18 @@ actor ModelSlot {
             )
             return (stream, task)
         }
+        try await consume(stream, request: request, generation: generation, emit: emit) { nil }
+    }
+
+    /// The events of one generation's stream, as `GenerationEvent`s: reasoning split, tool calls
+    /// (repaired once), and the finishing stats (from `.info`, or `finished()` for a batch row).
+    private func consume(
+        _ stream: AsyncStream<Generation>,
+        request: GenerationRequest,
+        generation: Task<Void, Never>,
+        emit: @Sendable (GenerationEvent) -> Void,
+        finished finishedRow: () async throws -> GenerationEvent?
+    ) async throws {
         var calls = 0
         // With thinking off the template closes the think block itself, so output starts as answer.
         var splitter = ReasoningSplitter(startsInReasoning: thinks && request.enableThinking != false)
@@ -362,7 +463,65 @@ actor ModelSlot {
         await generation.value
         try Task.checkCancellation()
         splitter.finish().forEach(emit)
+        if let row = try await finishedRow() { finished = row }
         if let finished { emit(finished) }
+    }
+
+    /// D-038: prefills `lmInput` on its own (prompt cache as on the single path, then up to its
+    /// last 512-token boundary, so one row computes exactly what the single path would) and
+    /// joins the batch with the rest. Nil: nothing left to feed (the single path takes it).
+    private static func joinBatch(
+        _ driver: BatchDriver,
+        container: ModelContainer,
+        lmInput: LMInput,
+        request: GenerationRequest,
+        settings: GenerateParameters,
+        tools: [MLXLMCommon.ToolSpec]?,
+        store: PromptCacheStore?
+    ) async throws -> (
+        events: AsyncStream<Generation>, ticket: Int, outcome: Task<BatchDriver.Outcome, Never>,
+        promptSeconds: Double
+    )? {
+        let started = Date()
+        let tokens = lmInput.text.tokens.asArray(Int.self)
+        let joined = try await container.perform { context -> SendableJoin? in
+            var cache: [KVCache]
+            var fed: Int
+            if let store, let prepared = try store.prepare(tokens, context: context, parameters: settings) {
+                cache = prepared.cache
+                fed = prepared.fed
+            } else {
+                cache = try context.model.newCache(parameters: settings)
+                fed = 0
+            }
+            guard fed < tokens.count else { return nil }
+            let target = ((tokens.count - 1) / PromptCacheStore.step) * PromptCacheStore.step
+            if target > fed {
+                PromptCacheStore.prefill(tokens[fed..<target], into: &cache, model: context.model)
+                fed = target
+            }
+            let handler = TextToolTokenLoopHandler(
+                tokenizer: context.tokenizer,
+                stopStrings: context.configuration.effectiveStopStrings,
+                format: context.configuration.toolCallFormat ?? .json,
+                tools: tools,
+                toolCallPolicy: settings.toolCallPolicy,
+                reasoning: context.configuration.reasoningConfig.map { (config: $0, primedInside: false) }
+            )
+            return SendableJoin(cache: cache, fed: fed, handler: handler)
+        }
+        guard let joined else { return nil }
+        let promptSeconds = Date().timeIntervalSince(started)
+        let row = driver.submit(
+            prompt: Array(tokens[joined.fed...]),
+            cache: joined.cache,
+            cachedTokens: joined.fed,
+            maxTokens: max(1, request.maxTokens ?? (1 << 30)),
+            sampler: settings.sampler(),
+            processor: settings.processor(),
+            handler: joined.handler
+        )
+        return (row.events, row.ticket, row.outcome, promptSeconds)
     }
 
     /// tool-call-repair: the library's rejection gets one tolerant, schema-checked re-read.

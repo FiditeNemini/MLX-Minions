@@ -84,11 +84,21 @@ struct Bench: AsyncParsableCommand {
         }
     }
 
+    @Option(help: "Generations at once on the model (D-038: above 1, text goes through the batch driver).")
+    var parallel = 1
+
+    @Option(
+        help:
+            "Run this many copies of the suite at the same time on the one loaded model (D-038: real agent tasks at once, as in the app)."
+    )
+    var concurrent = 1
+
     func run() async throws {
         var configs: [BenchConfig] = []
         if !endpointOnly {
             let directory = try resolveModel(model)
             let chat = MLXChatModel(directory: directory)
+            chat.setParallel(parallel)  // D-038: >1 decodes through the batch driver
             if let loop {
                 let folder = URL(fileURLWithPath: loop)
                 let passes = try loopPasses ?? Qwen4LoopAdapter.passes(in: folder)
@@ -167,7 +177,8 @@ struct Bench: AsyncParsableCommand {
         )
         let labels = configs.map(\.label)
         let verbose = self.verbose
-        let report = try await runner.run { run, output in
+        let copies = max(1, concurrent)
+        let progress: @Sendable (CaseRun, String) -> Void = { run, output in
             let tps =
                 run.completionTokens.map { tokens in
                     run.decodeMS > 0
@@ -191,7 +202,32 @@ struct Bench: AsyncParsableCommand {
             }
             fflush(stdout)
         }
+        let started = Date()
+        let reports = try await withThrowingTaskGroup(of: (Int, BenchReport).self) { group in
+            for copy in 0..<copies { group.addTask { (copy, try await runner.run(progress: progress)) } }
+            var out: [(Int, BenchReport)] = []
+            for try await item in group { out.append(item) }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        let wall = Date().timeIntervalSince(started)
         await web?.stopAll()
+        let report = reports[0]
+        if copies > 1 {
+            let passes = reports.flatMap(\.summaries).reduce(0) { $0 + $1.passes }
+            let runs = reports.flatMap(\.summaries).reduce(0) { $0 + $1.runs }
+            print("")
+            print(
+                String(
+                    format: "concurrent: %d copies at once, %d/%d passed, wall %.1fs (all copies)",
+                    copies,
+                    passes,
+                    runs,
+                    wall
+                )
+            )
+        } else {
+            print(String(format: "\nwall %.1fs", wall))
+        }
 
         print("")
         for (config, summary) in zip(report.configs, report.summaries) {

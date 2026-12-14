@@ -28,9 +28,13 @@ struct CheckPrefixCache: AsyncParsableCommand {
     @Option(help: "Folder for the cache files (deleted after each turn).")
     var scratch: String = NSTemporaryDirectory() + "minions-prefix-cache"
 
+    @Option(help: "Generations at once on the model (D-038: above 1, text goes through the batch driver).")
+    var parallel = 1
+
     func run() async throws {
         let directory = URL(fileURLWithPath: model, isDirectory: true)
         let chat = MLXChatModel(directory: directory)
+        chat.setParallel(parallel)  // D-038: >1 decodes through the batch driver
         print("loading \(directory.lastPathComponent)…")
         try await chat.load()
         let probe = PrefixCacheProbe(turns: turns, toolResultBytes: toolBytes)

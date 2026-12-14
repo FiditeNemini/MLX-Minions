@@ -410,7 +410,12 @@ private struct AgentEditor: View {
             Section {
                 TextField("Name", text: $draft.name)
                     .focused($nameFocused)
-                    .task(id: draft.id) { if draft.name.isEmpty { nameFocused = true } }
+                    .task(id: draft.id) {
+                        // AdaptiveForm's ViewThatFits places the field after this runs: a focus
+                        // request made now is dropped, so wait a beat.
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if draft.name.isEmpty { nameFocused = true }
+                    }
                     .accessibilityIdentifier("agents.editor.name")
                     .tweakTag("agents.editor.name")
                 TextField("Team", text: $draft.team, prompt: Text("None"))
@@ -522,6 +527,7 @@ private struct AgentEditor: View {
                         Text(skillNames.contains(name) ? name : "\(name) (no longer exists)")
                     }
                     .disabled(!draft.has(skill: name) && draft.skills.count >= Skill.maxPerAgent)
+                    .accessibilityIdentifier("agents.editor.skill.\(name)")
                 }
             } header: {
                 // UI pass 5 Dec: modifiers go on the header (on the Section, its header drew centred).

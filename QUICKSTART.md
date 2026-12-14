@@ -15,6 +15,10 @@ swift run minions capabilities     # engine over the StubBackend
 Scripts/run-app.sh                  # the app shell (add --tweak for Tweakbench)
 ```
 
+From Xcode: `xcodegen generate`, open `Minions.xcodeproj`, scheme MinionsApp-macOS, Run. Those
+runs keep their data in `~/Library/Application Support/MLX-Minions Debug`, never your real
+data folder (set in `project.yml`).
+
 Required beyond setup: Apple Silicon, macOS 26 and the Xcode 26 toolchain. Nothing else for the scaffold: the app runs on the StubBackend. From Phase 1 a model goes under `models/` (or is downloaded on first run).
 
 ## Models

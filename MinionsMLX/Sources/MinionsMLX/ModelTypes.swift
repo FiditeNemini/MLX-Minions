@@ -10,15 +10,8 @@ import MLXVLM
 enum ModelTypes {
     static func register() async {
         // Qwen4-35B-A3B: the qwen4_exp architecture of Qwen3.8-Flash-Next (mlx-lm PR #2140).
-        await LLMModelFactory.shared.typeRegistry.registerModelType("qwen4_moe") { data in
-            let configuration = try JSONDecoder.json5().decode(
-                Qwen4ExpConfiguration.self,
-                from: data
-            )
-            return Qwen4MoeTextModel(wrapping: Qwen4ExpModel(configuration))
-        }
-        // With images: our Qwen4VLModel (MRoPE + vision tower, D-133), and Qwen3-VL's
-        // processor, whose resize, normalisation and patch layout are Qwen4's.
+        // D-038 (trial/batching): Qwen4 always loads through our own forward (MLXVLM,
+        // `Qwen4VLModel`), which batches; no text-only loader, so the library falls back to MLXVLM.
         await VLMModelFactory.shared.typeRegistry.registerModelType("qwen4_moe") { data in
             Qwen4VLModel(try JSONDecoder.json5().decode(Qwen4VLConfiguration.self, from: data))
         }

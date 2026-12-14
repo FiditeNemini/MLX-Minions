@@ -17,7 +17,7 @@ struct MinionsMLXCLI: AsyncParsableCommand {
             CheckToolset.self,
             Tune.self, Lessons.self, ImageHealthCommand.self, ObserveCommand.self, CheckPrefixCache.self,
             CheckVision.self,
-            CheckLoop.self,
+            CheckLoop.self, CheckBatch.self,
             CheckContext.self, ACPCommand.self,
         ]
     )
@@ -223,6 +223,102 @@ struct CheckVision: AsyncParsableCommand {
         if let llm = report.textLLM {
             print("text (MLXLLM): \(llm)")
             print(report.identical == true ? "text output identical" : "text output DIFFERS")
+        }
+    }
+}
+
+/// TRIAL (D-038): upstream BatchTokenIterator vs one at a time, on one text model.
+struct CheckBatch: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "check-batch",
+        abstract: "TRIAL: compare upstream batched decoding with one at a time on a text model."
+    )
+
+    @Option(help: "Model folder.")
+    var model: String?
+
+    @Option(help: "Batch sizes, comma-separated.")
+    var sizes = "1,2,4,8"
+
+    @Option(help: "Tokens per generation.")
+    var tokens = 160
+
+    @Flag(help: "Print both versions of each answer that differs (last round).")
+    var showDiffs = false
+
+    @Flag(help: "Load through MLXVLM (our Qwen4VL forward for qwen4_moe).")
+    var vlm = false
+
+    @Flag(help: "Use the first prompt in every row (no padding).")
+    var same = false
+
+    @Option(help: "A text file put before every prompt (to make long prompts).")
+    var context: String?
+
+    @Flag(help: "Ceiling probe: identical rows on copied caches, decode steps only (Inkling 2).")
+    var uniform = false
+
+    func run() async throws {
+        let folder = try resolveModel(model)
+        let sizes = sizes.split(separator: ",").compactMap { Int($0) }
+        if uniform {
+            let text = try context.map { try String(contentsOfFile: $0, encoding: .utf8) }
+            let prompt = (text.map { $0 + "\n\n" } ?? "") + BatchCheck.prompts[0]
+            let rates = try await UniformBatchProbe.run(
+                model: folder,
+                rows: sizes,
+                steps: tokens,
+                prompt: prompt,
+                log: { print($0) }
+            )
+            for (rows, rate) in rates {
+                print(
+                    String(
+                        format: "| %d rows | %.1f tok/s | %.2fx |",
+                        rows,
+                        rate,
+                        rate / rates[0].tokensPerSecond
+                    )
+                )
+            }
+            return
+        }
+        let text = try context.map { try String(contentsOfFile: $0, encoding: .utf8) }
+        let rounds = try await BatchCheck.run(
+            model: folder,
+            sizes: sizes,
+            maxTokens: tokens,
+            vlm: vlm,
+            context: text,
+            same: same,
+            log: { print($0) }
+        )
+        let baseline = rounds[0]
+        print("\n| Round | tokens | seconds | tok/s | vs stock | answers = stock |")
+        print("|---|---:|---:|---:|---:|---|")
+        for round in rounds {
+            let same = zip(round.answers, baseline.answers).filter { $0 == $1 }.count
+            print(
+                String(
+                    format: "| %@ | %d | %.1f | %.1f | %.2fx | %d/%d |",
+                    round.label,
+                    round.tokens,
+                    round.seconds,
+                    round.tokensPerSecond,
+                    round.tokensPerSecond / baseline.tokensPerSecond,
+                    same,
+                    round.answers.count
+                )
+            )
+        }
+        for (i, round) in rounds.enumerated() where i > 0 {
+            for (k, pair) in zip(round.answers, baseline.answers).enumerated() where pair.0 != pair.1 {
+                let common = zip(pair.0, pair.1).prefix { $0 == $1 }.count
+                print("\(round.label) row \(k): differs after \(common) characters")
+                if showDiffs && i == rounds.count - 1 {
+                    print("--- stock row \(k):\n\(pair.1)\n--- batched row \(k):\n\(pair.0)\n")
+                }
+            }
         }
     }
 }

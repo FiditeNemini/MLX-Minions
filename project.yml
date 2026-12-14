@@ -173,6 +173,10 @@ schemes:
         MinionsApp-macOS: all
     run:
       config: Debug
+      # Runs from Xcode never open the user's real data (the Debug build shares the release
+      # bundle id); models still come from the usual Models folder.
+      environmentVariables:
+        MINIONS_DATA: "$(HOME)/Library/Application Support/MLX-Minions Debug"
     test:
       config: Debug
       targets:

@@ -449,6 +449,38 @@
   lines with tests (cache ~200, decoder loop/join/leave ~350, per-row sampling and streaming
   ~300, library/gate wiring and settings ~150, tests and check-parallel ~300), two to three
   sessions; measure a 27B and a 100 GB+ model before calling it done.
+  **Revision (2026-12-14, user: "go ahead with the qwen4 fix", trial branch `trial/batching`):**
+  upstream's batching PRs (#773…#785) are still open and conflicting, so they were merged
+  locally onto our pin a390d50 (`~/Documents/Projects/mlx-batching-trial/mlx-swift-lm`, three
+  trivial conflicts, a390d50's side kept) and MinionsMLX depends on it by path until upstream
+  releases; then back to the release. Built: (1) `Qwen4VL` batches: the indexer key cache merges
+  into `Qwen4VLBatchIndexerKeyCache` (one unpadded single-row cache per row; each row's sparse
+  mask is built on its own keys and left-padded to the batch), RoPE takes per-row offsets;
+  images stay single-row. (2) Qwen4 always loads through our `Qwen4VLModel` (MLXVLM; the
+  text-only `Qwen4Exp` registration is gone): it batches, continues prompt caches, and sees
+  images without a reload. (3) `BatchDriver` per loaded model (Qwen4VL, Qwen3.5/Ornith): each
+  text generation prefills its own prompt (prompt cache as before, then to its last 512-token
+  boundary, so one row computes exactly what the single path does) and joins one
+  `BatchTokenIterator` decoded on a driver thread; each row streams through its own
+  `TextToolTokenLoopHandler` (detokenizer, reasoning split, tool-call parsing) into the same
+  event loop as before (`consume`); Cancel removes the row at the next step; a row joins only
+  if the padded batch's KV growth fits in free GPU memory, else it waits for rows to leave.
+  Images, a depth loop, Inkling 2 and gate limit 1 keep the single path, which runs beside the
+  batch under the same per-model gate. (4) `check-parallel` compares by tolerance (same
+  opening, similar length; `--exact` for the old test). Numbers: performance.md "Upstream
+  batching trial" (Qwen4 4.24x at 8 at once vs 1.14x interleaved).
+  **Inkling 2 (2026-12-14, user chose option A: "measure first and if it's worth the effort"):**
+  attention one row at a time, the rest batched; 2.05x at 8 (check-batch), 2.09x (engine), over
+  the 1.8x bar, so wired into `BatchDriver`. Done inside the local mlx-swift-lm merge (its own
+  commit), not as a copy in MinionsMLX: Inkling needs mlx-swift-lm's `package`-only types. When
+  upstream releases batching, this commit has to be carried or replaced (option B, per-row
+  kernels, ceiling 5.17x at 8).
+  **Fork (2026-12-14, user: "push it and point the trial branch at it"):** the local merge is
+  pushed to the user's fork as `FiditeNemini/mlx-swift-lm` branch `minions-batching` at adb6f08
+  (our two commits re-authored to the GitHub no-reply address; the PR commits unchanged; the
+  fork is public, as GitHub forks of public repos must be). MinionsMLX now pins that revision
+  instead of the local path, so any machine and a release build resolve it. Back to upstream
+  `from:` the first release with batching, then redo the Inkling port on top.
 
 - **D-039** (2026-11-21, user): **GGUF models through a built-in llama.cpp engine** — a
   compromise to "pure MLX" the user accepts, as Minions' built-in engine did

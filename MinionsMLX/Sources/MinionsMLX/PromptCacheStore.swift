@@ -124,7 +124,7 @@ final class PromptCacheStore: Sendable {
     /// Feeds `tokens` into `cache` in `step`-token chunks, the way mlx-swift-lm's own prefill does
     /// (`LLMModel.prepare`: the text-input call, async evaluation of the cache per chunk, one sync
     /// at the end), so a cached prompt computes exactly what a cold one would.
-    private static func prefill(
+    static func prefill(
         _ tokens: ArraySlice<Int>,
         into cache: inout [KVCache],
         model: any LanguageModel

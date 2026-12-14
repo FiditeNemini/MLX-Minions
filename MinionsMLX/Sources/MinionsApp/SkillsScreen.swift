@@ -271,7 +271,11 @@ private struct SkillEditor: View {
                     TextField("Name", text: $draft.name, prompt: Text("e.g. release-notes"))
                         .accessibilityIdentifier("skills.editor.name")
                         .focused($nameFocused)
-                        .task { if draft.name.isEmpty { nameFocused = true } }
+                        .task {
+                            // As in the agent editor: the field is placed after this runs.
+                            try? await Task.sleep(for: .milliseconds(150))
+                            if draft.name.isEmpty { nameFocused = true }
+                        }
                 } else {
                     LabeledContent("Name", value: draft.name)
                 }
