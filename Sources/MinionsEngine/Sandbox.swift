@@ -349,7 +349,8 @@ public protocol SandboxRuntime: Sendable {
     /// `SandboxError.alreadyExists` when the task has one.
     func create(taskID: UUID) async throws -> any TaskSandbox
     /// Removes this app's sandboxes whose task is not in `activeTaskIDs` (left over by an earlier
-    /// run). Returns the runtime's names for what was removed. Never touches anything else.
+    /// run). Returns the runtime's names for what was removed. Never touches anything else, nor a
+    /// sandbox that another live process started.
     func removeLeftovers(keeping activeTaskIDs: Set<UUID>) async throws -> [String]
 }
 

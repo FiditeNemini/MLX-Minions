@@ -181,6 +181,8 @@ As built (Phase 4, sandbox runtime — ST-001, NOTES D-022):
   output; a failed write batch (no python3, a path that is a folder) is redone file by file.
   300 files: 37 s in and 19 s out before, under 0.1 s each way now (`performance.md`).
 - **Launch recovery** removes leftover sandboxes after interrupting tasks (`LaunchRecovery.sandboxesRemoved`).
+  Each task container carries the label `com.willdee.minions.owner-pid`; one whose owner is another
+  live process is kept (D-143). No valid label means a leftover.
 - **Live proof**: `minions-mlx check-sandbox` (and `MINIONS_LIVE_SANDBOX=1 swift test --filter
   MinionsContainerTests` in `MinionsMLX`) checks offline, no host mounts/sockets/environment,
   timeout, output cap, file round trip, leftover cleanup and removal on the real runtime.

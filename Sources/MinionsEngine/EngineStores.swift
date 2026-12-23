@@ -110,7 +110,8 @@ extension MinionsEngine {
     /// running as interrupted (nothing that ran restarts by itself, ST-009; queued ones stay queued,
     /// D-112) and removes artifact
     /// files that have no record. Then removes every sandbox left over: after recovery no task of
-    /// this app is running, so none is kept.
+    /// this process is running, so none of its own is kept. The runtime keeps the sandboxes of other
+    /// live processes (a CLI run beside the app, D-143).
     public func recoverAtLaunch() async throws -> LaunchRecovery {
         let interrupted = try await stores.lifecycle.recoverInterrupted()
         let swept = try await stores.artifacts.sweepOrphans()

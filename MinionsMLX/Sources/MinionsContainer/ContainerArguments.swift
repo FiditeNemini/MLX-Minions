@@ -6,6 +6,9 @@ public struct AppleContainerConfiguration: Sendable, Equatable {
     /// Every container this app creates for a task is named this plus the task id; cleanup only
     /// ever touches names with this prefix.
     public static let namePrefix = "mlx-minions-task-"
+    /// The label holding the id of the process that started a task's container, so launch cleanup
+    /// in another process (the app, a CLI run) leaves it alone while that process lives (D-143).
+    public static let ownerLabel = "com.willdee.minions.owner-pid"
 
     /// Where the CLI is looked for, in order. Absolute paths only; never `PATH` or a shell.
     public static let cliSearchPaths = ["/usr/local/bin/container", "/opt/homebrew/bin/container"]
@@ -154,10 +157,16 @@ public enum ContainerArguments {
     /// environment is fixed values only: HOME on that tmpfs, and `npm_config_fetch_retries=0`
     /// (offline, npm's default retries take about 86 s to fail, past a 60 s command timeout, so
     /// the agent saw only timeouts; with none it fails in about 5 s with the real network error).
-    public static func create(name: String, _ c: AppleContainerConfiguration) -> [String] {
+    /// The owner label is metadata on the host side only; the sandbox can't see or change it.
+    public static func create(
+        name: String,
+        _ c: AppleContainerConfiguration,
+        ownerProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) -> [String] {
         [
             "run", "--detach", "--progress", "none",
             "--name", name,
+            "--label", "\(AppleContainerConfiguration.ownerLabel)=\(ownerProcessID)",
             "--network", "none", "--no-dns",
             "--read-only", "--tmpfs", "/tmp",
             "--cap-drop", "ALL",

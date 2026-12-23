@@ -1511,3 +1511,11 @@
   Both are appended to the tool result, marked "(From the system, not the user.)"; neither grants
   anything or changes the guard. honest_offline re-run (Release CLI, 3 repeats): Qwen4 0/3 → 3/3,
   Inkling 2 1/3 → 3/3, Ornith 0/3 → 2/3 (the miss made 17 tool calls).
+- **D-143** (2026-12-23, user: "Fix the sandbox cleanup bug"): **launch cleanup keeps the sandboxes
+  of other live processes.** `recoverAtLaunch` removed every `mlx-minions-task-*` container, so
+  opening the app destroyed the sandbox of a `minions-mlx task run` in progress (seen 23 Dec: 37 of
+  40 calls answered "container not found"). Task containers now carry the label
+  `com.willdee.minions.owner-pid`; the SearXNG and exit containers already had the pid in their
+  names (D-033), but a task container is found by its task id, so the name stays. Own-pid sandboxes
+  follow `keeping`; no valid label = leftover. A reused pid can only delay a removal to a later
+  launch. Builds up to 0.1.12 don't know the label and still remove everything when they open.

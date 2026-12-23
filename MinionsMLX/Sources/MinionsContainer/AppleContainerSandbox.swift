@@ -69,33 +69,69 @@ public struct AppleContainerSandbox: SandboxRuntime {
     }
 
     public func removeLeftovers(keeping activeTaskIDs: Set<UUID>) async throws -> [String] {
-        let (cli, _) = try await requireRunning()
-        let listed = try await Self.call(cli, ContainerArguments.list, stdoutCap: 8 << 20)
-        guard listed.status == 0 else {
-            throw SandboxError.runtimeFailed(SandboxOutput.message(listed.stderr))
-        }
-        var removed: [String] = []
-        for name in try Self.containerNames(fromListJSON: listed.stdout) {
-            guard let id = ContainerArguments.taskID(fromName: name), !activeTaskIDs.contains(id) else {
-                continue
-            }
-            log.info("removing leftover sandbox \(name, privacy: .public)")
-            try await AppleContainerTaskSandbox.remove(name, cli: cli)
-            removed.append(name)
-        }
+        _ = try await requireRunning()
+        var removed = try await Self.removeLeftovers(
+            keeping: activeTaskIDs,
+            runner: LiveContainerCLI(),
+            processID: ProcessInfo.processInfo.processIdentifier,
+            isAlive: SearXNGService.processIsAlive
+        )
         // The managed SearXNG of a process that is gone (D-033); a live process keeps its own.
         removed += try await SearXNGService.removeLeftovers()
         removed += try await ExitService.removeLeftovers()
         return removed
     }
 
+    /// A task sandbox is a leftover when the process that started it is gone, or is this process
+    /// and the task isn't active. One without a valid owner label (made before D-143) is a leftover.
+    static func removeLeftovers(
+        keeping activeTaskIDs: Set<UUID>,
+        runner: any ContainerCommandRunning,
+        processID: Int32,
+        isAlive: @Sendable (Int32) -> Bool
+    ) async throws -> [String] {
+        let listed = try await runner.run(ContainerArguments.list, timeout: controlTimeout)
+        guard listed.status == 0 else {
+            throw SandboxError.runtimeFailed(SandboxOutput.message(listed.stderr))
+        }
+        var removed: [String] = []
+        for (name, owner) in try containers(fromListJSON: listed.stdout) {
+            guard let id = ContainerArguments.taskID(fromName: name), !activeTaskIDs.contains(id) else {
+                continue
+            }
+            if let owner, owner != processID, isAlive(owner) {
+                log.info("keeping sandbox \(name, privacy: .public): process \(owner) is using it")
+                continue
+            }
+            log.info("removing leftover sandbox \(name, privacy: .public)")
+            let deleted = try await runner.run(ContainerArguments.delete(name: name), timeout: controlTimeout)
+            let message = SandboxOutput.message(deleted.stderr)
+            guard deleted.status == 0 || message.contains("not found") else {
+                throw SandboxError.runtimeFailed(message)
+            }
+            removed.append(name)
+        }
+        return removed
+    }
+
     /// Container ids from `container list --format json`. Untrusted: bounded and type-checked.
     static func containerNames(fromListJSON data: Data) throws -> [String] {
+        try containers(fromListJSON: data).map(\.name)
+    }
+
+    /// The same, each with the process id in its owner label; nil when that is missing or invalid.
+    static func containers(fromListJSON data: Data) throws -> [(name: String, owner: Int32?)] {
         guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw SandboxError.runtimeFailed("the container list was not the expected JSON")
         }
-        return array.compactMap { ($0["configuration"] as? [String: Any])?["id"] as? String }
-            .filter { $0.utf8.count <= 256 }
+        return array.compactMap { row in
+            guard let configuration = row["configuration"] as? [String: Any],
+                let name = configuration["id"] as? String, name.utf8.count <= 256
+            else { return nil }
+            let labels = configuration["labels"] as? [String: Any]
+            let owner = (labels?[AppleContainerConfiguration.ownerLabel] as? String).flatMap { Int32($0) }
+            return (name, owner.flatMap { $0 > 0 ? $0 : nil })
+        }
     }
 
     /// The CLI, its service running, and the pinned image present (pulled by digest if missing,

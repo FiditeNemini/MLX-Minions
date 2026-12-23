@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.13 — 2026-12-23 (sandbox cleanup fix)
+
+- **Fix: opening the app no longer breaks a task running from the command line.** Launch cleanup
+  removed every task sandbox, including one that a running `minions-mlx` was still using. Each
+  sandbox now records the process that started it, and cleanup only removes those whose process
+  is gone.
+
 ## 0.1.12 — 2026-12-14 (small fix)
 
 - **A new agent or skill starts with the cursor in Name again.** The editor's two-column layout

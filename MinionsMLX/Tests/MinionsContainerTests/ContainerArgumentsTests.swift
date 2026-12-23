@@ -30,6 +30,8 @@ import Testing
         )
         #expect(argv.first == "run" && argv.contains("--detach"))
         #expect(argv.adjacent("--name", name))
+        let owner = "com.willdee.minions.owner-pid=\(ProcessInfo.processInfo.processIdentifier)"
+        #expect(argv.adjacent("--label", owner) && argv.filter { $0 == "--label" }.count == 1)
         #expect(argv.adjacent("--network", "none") && argv.contains("--no-dns"))
         #expect(argv.filter { $0 == "--network" }.count == 1)
         #expect(argv.adjacent("--user", "65532:65532") && argv.adjacent("--cap-drop", "ALL"))
